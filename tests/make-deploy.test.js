@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { gitBlobSha, gitTreeSha } from '../src/git-tree.js';
 import { batchBarred } from '../src/make-batch.js';
 import { MakeClient } from '../src/make-client.js';
-import { DEPLOY_IGNORE, requireMakeReady, classify, defaultReadBlob, deployDir, deployAbort, deployApply, deployPlan, deployResume, deployVerify, driftProblems, entryPlaceholder, ignoreMatcher, ignorePatterns, planDigest, readReceipt } from '../src/make-deploy.js';
+import { DEPLOY_IGNORE, requireMakeReady, classify, defaultReadBlob, deployDir, deployAbort, deployApply, deployPlan, deployResume, deployVerify, driftProblems, resavePaths, entryPlaceholder, ignoreMatcher, ignorePatterns, planDigest, readReceipt } from '../src/make-deploy.js';
 import { markerContent } from '../src/make-mode.js';
 import { isMakeManaged, PROJECT_MARKER } from '../src/make-project.js';
 import { defaultRun } from '../src/make-team.js';
@@ -113,6 +113,7 @@ class FakeMake {
     this.install = null;
     this.installing = false;
     this.clientWrote = new Set();
+    this.parentsOf = new Map();
   }
   land() {
     if (!this.installing) return;
@@ -337,7 +338,9 @@ class FakeMake {
     this.saved = saved;
     this.clientWrote.clear();
     this.version += 1;
+    const parent = this.savedVersion;
     this.savedVersion = sha256(`v${this.version}`).slice(0, 40);
+    this.parentsOf.set(this.savedVersion, [parent]);
     this.head = this.savedVersion;
     this.sandbox = new Map(this.saved);
     this.hasBaseline = true;
@@ -389,6 +392,10 @@ class FakeMake {
     this.calls.push(['reload']);
     this.working = new Map(this.saved);
     return { reloaded: true };
+  }
+  async versionParents(sha) {
+    this.calls.push(['parents', sha]);
+    return this.parentsOf.get(sha) ?? [];
   }
   async probeFilesystemReady() {
     this.calls.push(['probe-filesystem']);
@@ -2209,6 +2216,57 @@ describe('make deploy recovery', () => {
     await refuses(deployPlan(s.make, s.opts, s.deps), 'DEPLOY_MAKE_AHEAD', /make rescue/);
   });
 
+  // A normal deploy whose tag push failed once: its receipt is at tag-pending.
+  const tagPending = async t => {
+    const s = setup(t);
+    landChange(s);
+    const plan = await deployPlan(s.make, s.opts, s.deps);
+    let pushFails = true;
+    const run = (command, args, options) => {
+      if (pushFails && command === 'git' && args[0] === 'push') { pushFails = false; return { status: 1, stdout: '', stderr: 'network down' }; }
+      return s.deps.run(command, args, options);
+    };
+    let receiptPath;
+    await assert.rejects(deployApply(s.make, { ...s.opts, planPath: plan.planPath }, { ...s.deps, run }), error => {
+      receiptPath = error.receiptPath;
+      return error.code === 'DEPLOY_TAG_FAILED';
+    });
+    assert.equal(readReceipt(receiptPath).stage, 'tag-pending');
+    return { s, receiptPath, verify: () => deployVerify(s.make, { ...s.opts, receiptPath }, s.deps) };
+  };
+
+  it('verify keeps a pending tag while the sandbox head is behind the saved pointer, then pushes it once head is back', async t => {
+    const { s, receiptPath, verify } = await tagPending(t);
+    const deployed = s.make.savedVersion;
+    s.make.working.set('src/main.tsx', Buffer.from('a designer edit\n'));
+    s.make.commitVersion();
+    const saved = s.make.savedVersion;
+    s.make.head = deployed;
+    await refuses(verify(), 'DEPLOY_VERIFY_FAILED', /head is not its saved pointer.*stays at tag-pending/);
+    assert.equal(readReceipt(receiptPath).stage, 'tag-pending');
+    assert.deepEqual(s.p.tags(), []);
+    s.make.head = saved;
+    assert.equal((await verify()).stage, 'deployed');
+    assert.deepEqual(s.p.tags(), ['make-deploy/0']);
+  });
+
+  it('verify keeps a pending tag through an unsaved Make edit and pushes it after the edit is saved', async t => {
+    const { s, receiptPath, verify } = await tagPending(t);
+    const reload = s.make.reloadPage.bind(s.make);
+    // As live, Make's sandbox commits an unsaved write, so the edit survives the reload with head ahead of the saved pointer.
+    s.make.reloadPage = async () => { s.make.calls.push(['reload']); return { reloaded: true }; };
+    s.make.working.set('src/main.tsx', Buffer.from('an unsaved designer edit\n'));
+    s.make.head = 'e'.repeat(40);
+    await refuses(verify(), 'DEPLOY_VERIFY_FAILED', /head is not its saved pointer.*stays at tag-pending/);
+    assert.equal(readReceipt(receiptPath).stage, 'tag-pending');
+    assert.deepEqual(s.p.tags(), []);
+    s.make.commitVersion();
+    s.make.reloadPage = reload;
+    const verified = await verify();
+    assert.equal(verified.stage, 'deployed');
+    assert.deepEqual(s.p.tags(), ['make-deploy/0']);
+  });
+
   it('treats its own tag as pushed when the push reported failure after GitHub took it', async t => {
     const s = setup(t);
     landChange(s);
@@ -3482,4 +3540,213 @@ it('abort finishes with Make-managed working config unsaved and leaves it alone'
   assert.equal(readReceipt(error.receiptPath).outcome, 'aborted');
   assert.deepEqual([...s.make.working].map(([file, bytes]) => [file, bytes.toString()]).sort(), original);
   assert.equal(touches(s, path), false);
+});
+
+
+describe('guarded verify re-save', () => {
+  const fixture = () => {
+    const paths = Array.from({ length: 16 }, (_, i) => `src/added${i}.ts`);
+    const files = paths.map(path => ({ path, op: 'add', afterSha256: sha256(path) }));
+    const flat = new Map(paths.map(path => [path, { mode: '100644', blob: gitBlobSha(Buffer.from(path)) }]));
+    const tree = 'a'.repeat(40), version = 'b'.repeat(40);
+    return { paths, main: new Map(flat), receipt: { mode: 'override-make', stage: 'saved-drift', outcome: 'uncertain', makeAfter: { versionGitSha: version, tree }, plan: { files, excluded: [] } },
+      status: { persistence: { mode: 'git', hasBaseline: true, savedVersion: version, pendingCount: 16, pendingPaths: paths, isLoading: false, error: false },
+        treeSource: 'saved-version', head: 'c'.repeat(40), makeTree: tree, workingTree: tree, makeFlat: new Map(flat), headFlat: new Map(flat), workingFlat: new Map(flat),
+        workingSha256: new Map(paths.map(path => [path, sha256(path)])) } };
+  };
+  it('accepts exactly the 16 recorded additions and refuses every unsafe precondition', () => {
+    const good = fixture();
+    assert.deepEqual(resavePaths(good.status, good.receipt, good.main), [...good.paths].sort());
+    const changes = [
+      f => { f.receipt.mode = 'normal'; },
+      f => { f.receipt.stage = 'saved'; }, f => { f.receipt.resave = { state: 'attempted' }; },
+      f => { f.receipt.makeAfter.versionGitSha = 'd'.repeat(40); }, f => { f.receipt.makeAfter.tree = null; },
+      f => { f.status.makeTree = 'd'.repeat(40); },
+      f => { f.status.treeSource = 'sandbox-head'; }, f => { f.status.persistence.mode = 'snapshot'; },
+      f => { f.status.persistence.hasBaseline = false; }, f => { f.status.persistence.isLoading = true; },
+      f => { f.status.persistence.error = true; }, f => { f.status.persistence.pendingCount = 15; },
+      f => { f.status.persistence.pendingPaths = []; f.status.persistence.pendingCount = 0; },
+      f => { f.status.persistence.pendingPaths = [...f.paths.slice(0, 15), 'src/foreign.ts']; },
+      f => { f.receipt.plan.files[0].op = 'modify'; }, f => { f.status.workingSha256.set(f.paths[0], 'f'.repeat(64)); },
+      f => { f.status.workingFlat.delete(f.paths[0]); }, f => { f.main.delete(f.paths[0]); },
+      f => { f.status.headFlat.set('.figma/design-context/notes.md', { mode: '100644', blob: gitBlobSha(Buffer.from('unsaved\n')) }); },
+      f => { delete f.status.headFlat; },
+    ];
+    for (const change of changes) { const f = fixture(); change(f); assert.equal(resavePaths(f.status, f.receipt, f.main), null); }
+  });
+  it('accepts a saved tree that tracks a .npmrc the working inventory never reads, unless the sandbox head changed it', () => {
+    const f = fixture();
+    const npmrc = { mode: '100644', blob: gitBlobSha(Buffer.from('registry=x\n')) };
+    f.status.makeFlat.set('.npmrc', npmrc);
+    f.status.headFlat.set('.npmrc', npmrc);
+    f.status.makeTree = f.receipt.makeAfter.tree = 'e'.repeat(40);
+    assert.deepEqual(resavePaths(f.status, f.receipt, f.main), [...f.paths].sort());
+    f.status.headFlat.set('.npmrc', { mode: '100644', blob: gitBlobSha(Buffer.from('registry=y\n')) });
+    assert.equal(resavePaths(f.status, f.receipt, f.main), null);
+  });
+  it('reports a behind head even with no pending files in a normal deploy', () => {
+    const f = fixture(); f.status.persistence.pendingCount = 0; f.status.persistence.pendingPaths = [];
+    assert.match(driftProblems(f.status, { ...f.receipt, mode: 'normal' }, f.main).join('; '), /head is not its saved pointer/);
+  });
+
+  // An override apply whose fresh reload shows `pending` added files and a sandbox head behind the saved pointer.
+  const driftedOverride = async (t, additions) => {
+    const s = setup(t);
+    landChange(s, additions);
+    const plan = await deployPlan(s.make, { ...s.opts, overrideMake: true }, s.deps);
+    const applied = await deployApply(s.make, { ...s.opts, planPath: plan.planPath, confirmOverride: plan.digest.slice(0, 12) }, s.deps);
+    const pending = Object.keys(additions).sort();
+    const previous = s.make.savedVersion;
+    const behind = () => { s.make.head = 'c'.repeat(40); s.make.pending = () => pending; };
+    behind();
+    const verify = () => deployVerify(s.make, { ...s.opts, receiptPath: applied.receiptPath }, s.deps);
+    return { s, pending, previous, behind, verify, receipt: () => readReceipt(applied.receiptPath) };
+  };
+  const cleanSave = (s, count) => async () => {
+    count.saves++;
+    const version = s.make.commitVersion();
+    s.make.pending = () => [];
+    return version;
+  };
+
+  it('points the first verify at the re-save, then re-saves the 16 additions once and tags only after a fresh reload', async t => {
+    const additions = Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`src/added${i}.ts`, `file ${i}\n`]));
+    const { s, pending, previous, verify, receipt } = await driftedOverride(t, additions);
+    await refuses(verify(), 'DEPLOY_VERIFY_FAILED', /running --verify again performs the guarded re-save of the 16 pending added file\(s\)/);
+    assert.equal(receipt().stage, 'saved-drift');
+    s.make.saveCheckedVersion = async (title, paths, options) => {
+      assert.deepEqual(paths, pending);
+      assert.equal(options.resavePin.savedVersion, previous);
+      s.make.calls.push(['resave', paths]);
+      const version = s.make.commitVersion();
+      s.make.pending = () => [];
+      return version;
+    };
+    const verified = await verify();
+    assert.equal(verified.stage, 'deployed');
+    const kinds = s.make.calls.map(([kind]) => kind);
+    assert.equal(kinds.filter(kind => kind === 'resave').length, 1);
+    assert.ok(kinds.lastIndexOf('reload') > kinds.indexOf('resave'), 'the re-saved version is checked after a fresh reload');
+    const recorded = receipt();
+    assert.deepEqual(recorded.resave.paths, pending);
+    assert.equal(recorded.resave.state, 'confirmed');
+    assert.equal(recorded.makeAfter.versionGitSha, s.make.savedVersion);
+    assert.notEqual(recorded.makeAfter.versionGitSha, previous);
+    assert.deepEqual(s.p.tags(), ['make-deploy/0']);
+  });
+
+  it('does not tag a re-save that a fresh reload shows pending again, rechecks without saving, and adopts it once Make holds it', async t => {
+    const { s, previous, behind, verify, receipt } = await driftedOverride(t, { 'src/added.ts': 'added\n' });
+    await refuses(verify(), 'DEPLOY_VERIFY_FAILED', /guarded re-save of the 1 pending added file/);
+    const count = { saves: 0 };
+    s.make.saveCheckedVersion = cleanSave(s, count);
+    const reload = s.make.reloadPage.bind(s.make);
+    s.make.reloadPage = async () => { const out = await reload(); if (count.saves) behind(); return out; };
+    await refuses(verify(), 'DEPLOY_SAVE_UNCERTAIN', /unconfirmed after a fresh reload: .*with 1 pending.*head is not its saved pointer/);
+    const after = receipt();
+    assert.deepEqual([after.stage, after.resave.state, after.makeAfter.versionGitSha], ['save-uncertain', 'attempted', previous]);
+    assert.equal(after.resave.versionGitSha, s.make.savedVersion);
+    assert.deepEqual(s.p.tags(), []);
+    await refuses(verify(), 'DEPLOY_SAVE_UNCERTAIN', /unconfirmed after a fresh reload/);
+    assert.deepEqual(receipt(), after);
+    s.make.reloadPage = reload;
+    s.make.pending = () => [];
+    s.make.head = s.make.savedVersion;
+    const verified = await verify();
+    assert.equal(verified.stage, 'deployed');
+    assert.equal(count.saves, 1);
+    assert.deepEqual(s.p.tags(), ['make-deploy/0']);
+  });
+
+  it('returns a re-save Make refused before createVersion to saved-drift, so a later verify can re-save', async t => {
+    const { s, verify, receipt } = await driftedOverride(t, { 'src/added.ts': 'added\n' });
+    await refuses(verify(), 'DEPLOY_VERIFY_FAILED', /guarded re-save/);
+    s.make.saveCheckedVersion = async () => { throw new Error('Make editor is busy, offline or read-only.'); };
+    await refuses(verify(), 'DEPLOY_VERIFY_FAILED', /refused the guarded re-save before creating a version: Make editor is busy/);
+    const refused = receipt();
+    assert.equal(refused.stage, 'saved-drift');
+    assert.equal(refused.resave, undefined);
+    const count = { saves: 0 };
+    s.make.saveCheckedVersion = cleanSave(s, count);
+    assert.equal((await verify()).stage, 'deployed');
+    assert.equal(count.saves, 1);
+  });
+
+  it('adopts only a direct successor of the previous version after an uncertain re-save, never saving again', async t => {
+    const { s, previous, verify, receipt } = await driftedOverride(t, { 'src/added.ts': 'added\n' });
+    await refuses(verify(), 'DEPLOY_VERIFY_FAILED', /guarded re-save/);
+    let saves = 0;
+    s.make.saveCheckedVersion = async () => {
+      saves++;
+      throw Object.assign(new Error('Make version outcome is uncertain: socket closed.'), { createVersionCalled: true });
+    };
+    await refuses(verify(), 'DEPLOY_SAVE_UNCERTAIN', new RegExp(`saved pointer is ${previous}, not a direct successor of ${previous}`));
+    const attempted = receipt();
+    assert.deepEqual([attempted.stage, attempted.resave.state, attempted.resave.versionGitSha], ['save-uncertain', 'attempted', undefined]);
+    assert.match(attempted.error, /socket closed/);
+    s.make.commitVersion();
+    s.make.pending = () => [];
+    const landed = s.make.savedVersion;
+    s.make.parentsOf.set(landed, ['d'.repeat(40)]);
+    await refuses(verify(), 'DEPLOY_SAVE_UNCERTAIN', /not a direct successor/);
+    assert.deepEqual(receipt(), attempted);
+    s.make.parentsOf.set(landed, [previous]);
+    assert.equal((await verify()).stage, 'deployed');
+    const adopted = receipt();
+    assert.deepEqual([adopted.resave.state, adopted.makeAfter.versionGitSha], ['confirmed', landed]);
+    assert.equal(saves, 1);
+    assert.deepEqual(s.p.tags(), ['make-deploy/0']);
+  });
+
+  it('records the deploy tree only from the saved version, so a tracker that recovers later can still re-save', async t => {
+    const s = setup(t);
+    landChange(s, { 'src/added.ts': 'added\n' });
+    const behindHead = s.make.savedVersion, behindContent = new Map(s.make.saved);
+    s.make.hooks.save = 'tracker-not-recovered';
+    const plan = await deployPlan(s.make, { ...s.opts, overrideMake: true }, s.deps);
+    const error = await deployApply(s.make, { ...s.opts, planPath: plan.planPath, confirmOverride: plan.digest.slice(0, 12) }, s.deps).catch(cause => cause);
+    assert.equal(error.code, 'DEPLOY_SAVE_UNCERTAIN');
+    const verify = () => deployVerify(s.make, { ...s.opts, receiptPath: error.receiptPath }, s.deps);
+    s.make.head = behindHead;
+    s.make.sandbox = behindContent;
+    await refuses(verify(), 'DEPLOY_VERIFY_FAILED');
+    assert.notEqual(readReceipt(error.receiptPath).makeAfter.tree, s.make.tree(behindContent));
+    s.make.hasBaseline = true;
+    s.make.trackerError = false;
+    s.make.pending = () => ['src/added.ts'];
+    await refuses(verify(), 'DEPLOY_VERIFY_FAILED', /running --verify again performs the guarded re-save of the 1 pending added file/);
+    s.make.saveCheckedVersion = async () => { const version = s.make.commitVersion(); s.make.pending = () => []; return version; };
+    assert.equal((await verify()).stage, 'deployed');
+    assert.deepEqual(s.p.tags(), ['make-deploy/0']);
+  });
+
+  it('does not re-save while the sandbox head holds an unsaved write the inventory never reads', async t => {
+    const { s, verify, receipt } = await driftedOverride(t, { 'src/added.ts': 'added\n' });
+    await refuses(verify(), 'DEPLOY_VERIFY_FAILED', /guarded re-save of the 1 pending added file/);
+    s.make.sandbox.set('.figma/design-context/notes.md', Buffer.from('unsaved\n'));
+    const count = { saves: 0 };
+    s.make.saveCheckedVersion = cleanSave(s, count);
+    const error = await verify().catch(cause => cause);
+    assert.equal(error.code, 'DEPLOY_VERIFY_FAILED');
+    assert.doesNotMatch(error.message, /guarded re-save/);
+    assert.equal(count.saves, 0);
+    assert.deepEqual([receipt().stage, receipt().resave], ['saved-drift', undefined]);
+    assert.deepEqual(s.p.tags(), []);
+  });
+
+  it('does not adopt or tag a re-save whose saved tree changed', async t => {
+    const { s, previous, verify, receipt } = await driftedOverride(t, { 'src/added.ts': 'added\n' });
+    await refuses(verify(), 'DEPLOY_VERIFY_FAILED', /guarded re-save/);
+    s.make.saveCheckedVersion = async () => {
+      s.make.working.set('src/foreign.ts', Buffer.from('foreign'));
+      const version = s.make.commitVersion(); s.make.pending = () => [];
+      return version;
+    };
+    await refuses(verify(), 'DEPLOY_SAVE_UNCERTAIN', /its saved tree is [a-f0-9]{40}, not [a-f0-9]{40}/);
+    const after = receipt();
+    assert.equal(after.makeAfter.versionGitSha, previous);
+    assert.equal(after.resave.state, 'attempted');
+    assert.equal(after.stage, 'save-uncertain');
+    assert.deepEqual(s.p.tags(), []);
+  });
 });

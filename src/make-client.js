@@ -15,7 +15,7 @@ import { compareVendor, digest, externalReceipt, sourcePath, vendorManifest, ver
 import { makeDurablePageAction, requireFirstVersionPending, requireGitMode, requireExactPending, TREE_HIDDEN_ROOT_FILES, UNLISTED_PERSISTED_PATHS } from './make-durable.js';
 import { gitBlobSha, isIgnored, parseIgnore } from './git-tree.js';
 import { isMakeManaged, lfsMatcher, PROJECT_EXCLUDES, PROJECT_MARKER, treeOf, workingFlat } from './make-project.js';
-import { notInventoried } from './make-unread.js';
+import { notInventoried, unreadDiffer } from './make-unread.js';
 import { SandboxGit } from './sandbox-git.js';
 import { READ_CONCURRENCY, mapLimit } from './lib/map-limit.js';
 import { MAX_BATCH_BYTES, MAX_BATCH_FILES, batchBarred } from './make-batch.js';
@@ -1556,19 +1556,35 @@ export class MakeClient {
   // `makeManaged` (make mode and normal deploy saves only) leaves Make's own
   // .figma/make/ config out of that diff: createVersion carries Make's working
   // copy of it, and those callers never write it.
+  // A `resavePin` (deploy verify's guarded re-save) instead requires the pinned
+  // saved pointer, saved tree and sandbox head, working content equal to that
+  // tree (uninventoried paths: head equal to it), and Make's pending list to be
+  // exactly the expected paths, each at its planned hash.
   //
   // `plannedContent` (deploy) maps every planned path to the sha256 it must hold
   // (null for a delete). Make's pending list is never the proof of a path's
   // content: before createVersion each one is checked against the working copy
   // read just now, so a path Make does not list (an unchanged-looking config
   // file) still has to equal the plan byte for byte.
-  async saveCheckedVersion(title, expectedPaths, { firstVersion = false, since, listed = false, overrideMake, makeManaged = false, verifiedContent, landedContent, plannedContent } = {}) {
+  async saveCheckedVersion(title, expectedPaths, { firstVersion = false, since, listed = false, overrideMake, makeManaged = false, verifiedContent, landedContent, plannedContent, resavePin } = {}) {
     saveRequest(title, expectedPaths);
     if (firstVersion && !/^[a-f0-9]{40}$/.test(since || '')) {
       throw new Error('--first-version requires --since <commit>: the sandbox head make status reported before the writes.');
     }
     let before = await this.projectStatus();
-    if (listed) before = await this.settleCheckedStatus(before, { overrideMake, plannedPaths: expectedPaths, verifiedContent, landedContent });
+    if (listed && !resavePin) before = await this.settleCheckedStatus(before, { overrideMake, plannedPaths: expectedPaths, verifiedContent, landedContent });
+    if (resavePin) {
+      const state = before.persistence;
+      const paths = [...(state?.pendingPaths || [])].sort();
+      if (!listed || firstVersion || overrideMake || !(plannedContent instanceof Map) || !expectedPaths.length ||
+          before.treeSource !== 'saved-version' || state?.savedVersion !== resavePin.savedVersion ||
+          before.head !== resavePin.head || before.makeTree !== resavePin.tree ||
+          !(before.headFlat instanceof Map) || unreadDiffer(before.headFlat, before.makeFlat).length ||
+          state.pendingCount !== paths.length || JSON.stringify(paths) !== JSON.stringify([...expectedPaths].sort()) ||
+          expectedPaths.some(path => !/^[a-f0-9]{64}$/.test(plannedContent.get(path) || '') || before.workingSha256?.get(path) !== plannedContent.get(path))) {
+        throw new Error('Make state changed before the guarded re-save.');
+      }
+    }
     if (plannedContent) await this._requirePlannedContent(before, plannedContent);
     const state = requireGitMode(before.persistence, { firstVersion, overrideMake });
     if (overrideMake) await this._operation(async deadline => {
@@ -1603,12 +1619,12 @@ export class MakeClient {
     const deploySave = listed || !!overrideMake;
     const notRead = deploySave ? notInventoried(before.workingFlat) : () => false;
     const unread = makeManaged ? path => isMakeManaged(path) || notRead(path) : notRead;
-    const changedFiles = requireFirstVersionPending(baseFlat, before.workingFlat, overrideMake?.expectedDiff || expectedPaths,
+    const changedFiles = requireFirstVersionPending(baseFlat, before.workingFlat, overrideMake?.expectedDiff || (resavePin ? [] : expectedPaths),
       { contentOnly: deploySave, skip: unread });
     if (overrideMake && expectedPaths.some(path => !overrideMake.allowedPaths.includes(path))) {
       throw new Error('Override save paths differ from the reviewed receipt.');
     }
-    const version = await this._operation(async deadline => {
+    const saved = await this._operation(async deadline => {
       const ui = await this._ensureCode(deadline);
       if (ui.busy || ui.offline || ui.readOnly === true) throw new Error('Make editor is busy, offline or read-only.');
       const now = requireGitMode((await this._driftState(deadline)).state, { firstVersion, overrideMake });
@@ -1633,22 +1649,21 @@ export class MakeClient {
       if (created?.refused) throw new Error(created.refused);
       if (typeof created?.id !== 'string' || !created.id || !Number.isSafeInteger(created.versionNumber) ||
           !/^[a-f0-9]{40}$/.test(created.gitSha || '')) throw uncertainSave('Make version response is incomplete; inspect versions before retrying.');
-      return created;
+      return { fileKey: this.fileKey, title, ...(firstVersion ? { firstVersion: true } : {}), versionId: created.id,
+        versionNumber: created.versionNumber, gitSha: created.gitSha, previousGitSha: firstVersion ? null : state.savedVersion,
+        ...(firstVersion ? { since } : {}), sandboxHead: before.head, changedFiles, workingTree: before.workingTree };
     });
-    const saved = { fileKey: this.fileKey, title, ...(firstVersion ? { firstVersion: true } : {}), versionId: version.id,
-      versionNumber: version.versionNumber, gitSha: version.gitSha, previousGitSha: firstVersion ? null : state.savedVersion,
-      ...(firstVersion ? { since } : {}), sandboxHead: before.head, changedFiles, workingTree: before.workingTree };
     try {
       await this._operation(async deadline => {
         for (;;) {
           const after = (await this._driftState(deadline)).state;
           if (after?.mode === 'git' && after.hasBaseline && !after.isLoading && !after.error &&
-              after.savedVersion === version.gitSha && after.pendingCount === 0) return;
+              after.savedVersion === saved.gitSha && after.pendingCount === 0) return;
           await this._bounded(() => new Promise(resolve => setTimeout(resolve, 100)), deadline);
         }
       });
       const after = await this.projectStatus();
-      if (after.treeSource !== 'saved-version' || after.persistence?.savedVersion !== version.gitSha) {
+      if (after.treeSource !== 'saved-version' || after.persistence?.savedVersion !== saved.gitSha) {
         throw new Error('the saved version is not the baseline Make reports');
       }
       // A deploy compares content: listing exposes no file mode, so a file
@@ -1663,7 +1678,7 @@ export class MakeClient {
       return { ...saved, tree: after.makeTree, ...(modeOnly.length ? { modeOnly } : {}),
         verification: `${firstVersion ? 'first-version' : 'saved-version'}-clean-baseline; saved-${listed || overrideMake ? 'content' : 'tree'}-matched` };
     } catch (cause) {
-      const error = new Error(`Make version ${version.versionNumber} (${version.gitSha}) was created but its baseline or tree was not verified: ${cause.message}. Do not retry the save.`);
+      const error = new Error(`Make version ${saved.versionNumber} (${saved.gitSha}) was created but its baseline or tree was not verified: ${cause.message}. Do not retry the save.`);
       error.version = saved;
       throw error;
     }
@@ -2026,6 +2041,15 @@ export class MakeClient {
       ...(classifyText ? { workingText: new Map([...scan.inventory].map(([path, file]) => [path, file.text])) } : {}),
       excluded: scan.excluded, excludeSource: scan.excludeSource, lfsPaths, isLfs,
       markerBytes: scan.contents.get(PROJECT_MARKER) ?? null, batches: scan.batches };
+  }
+
+  // The parent commits of a Make version, read from the sandbox git objects.
+  versionParents(sha) {
+    return this._operation(async deadline => {
+      const bridge = await this._fileBridge(deadline);
+      try { return await this._sandboxGit(bridge).parents(sha); }
+      finally { await bridge.dispose(); }
+    });
   }
 
   // UTF-8 text of paths in the saved version's own tree, read from the sandbox
