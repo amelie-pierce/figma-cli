@@ -11,7 +11,7 @@ client VFS and sandbox agree. Masking condition: React's `codeFileChanges`
 still describes the previous working copy, with `isLoading: false`. Symptom:
 the next write sees two different pending snapshots, or an immediate save sees
 an empty pending set. Content agreement and tracker agreement are distinct
-signals (`src/make-client.js:762`, `src/make-client.js:597`,
+signals (`src/make-client.js:764`, `src/make-client.js:597`,
 `src/make-persistence.js:5`).
 
 Scratch-only reproduction on `Iv9p3539krJZZ4MZsDjjfg`, 2026-11-07 UTC:
@@ -50,7 +50,7 @@ through `deleteDurable`, and ordinary `make save-version` through
 - `saveVersion` waits for missing expected paths before applying the unchanged
   exact-set check and the page-side `createVersion` guard. The allowlist for
   unlisted instruction files is unchanged (`src/make-client.js:1080`,
-  `src/make-durable.js:41`, `src/make-durable.js:157`).
+  `src/make-durable.js:41`, `src/make-durable.js:158`).
 - Tracker failures after confirmed writes have distinct error codes, so deploy
   cannot mistake them for a pre-write `MAKE_PENDING_CHANGED` refusal and replay
   the mutation. Uncertain-write read-back also settles the tracker before
@@ -99,9 +99,9 @@ Fake regressions execute public write/save/status methods with delayed tracker
 updates, foreign paths, changed versions, non-settlement, restored saved bytes
 and continuous inventory churn. Six new regressions failed against the
 pre-fix client, including the immediate save and mid-inventory transition;
-the focused checks passed in that run (`tests/make-durable.test.js:1171`,
+the focused checks passed in that run (`tests/make-durable.test.js:1276`,
 `tests/make-project-client.test.js:231`). Existing deploy recovery tests still
-reject unrelated edits (`tests/make-deploy.test.js:1442`).
+reject unrelated edits (`tests/make-deploy.test.js:1455`).
 
 The first live run completed all 14 writes (`04`–`10` with save after each,
 then the same paths serially without saves), seven individual saves and one

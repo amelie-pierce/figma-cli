@@ -1553,8 +1553,8 @@ export class MakeClient {
   // 2026-10-14). The expected set must equal the working copy's difference
   // from the base: the saved version's tree, the first-version `since` commit,
   // or the pinned sandbox head for an override. The saved tree must equal the
-  // working tree this check read. Normal saves require no pending paths; with
-  // `listed` (deploy), createVersion receives Make's listed paths. An override
+  // working tree this check read. Normal saves allow only verified checkpoint
+  // additions pending; with `listed` (deploy), createVersion gets Make's list. An override
   // additionally checks the full working-copy diff against its reviewed plan.
   // `makeManaged` (make mode and normal deploy saves only) leaves Make's own
   // .figma/make/ config out of that diff: createVersion carries Make's working
