@@ -1290,7 +1290,7 @@ async function finish(client, ctx, receipt, mainFlat, home, warn = () => {}, pro
   let version;
   try {
     version = await client.saveCheckedVersion(`deploy ${short(plan.mainCommit)}${batch ? ' (batch 1)' : ''}`, paths,
-      { listed: true, verifiedContent: resumeConfirmed(receipt, paths), ...(receipt.mode === 'override-make' ? {} : plannedHashes(plan, paths)), ...(receipt.mode === 'override-make' ? { overrideMake: {
+      { listed: true, verifiedContent: resumeConfirmed(receipt, paths), ...(receipt.mode === 'override-make' ? {} : { ...plannedHashes(plan, paths), makeManaged: true }), ...(receipt.mode === 'override-make' ? { overrideMake: {
         ...overridePin(receipt), expectedDiff: plan.expectedDiff, allowedPaths: plan.files.map(file => file.path) } } : {}) });
   } catch (error) {
     if (error.version) {

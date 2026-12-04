@@ -1559,7 +1559,7 @@ export class MakeClient {
   // content: before createVersion each one is checked against the working copy
   // read just now, so a path Make does not list (an unchanged-looking config
   // file) still has to equal the plan byte for byte.
-  async saveCheckedVersion(title, expectedPaths, { firstVersion = false, since, listed = false, overrideMake, verifiedContent, landedContent, plannedContent } = {}) {
+  async saveCheckedVersion(title, expectedPaths, { firstVersion = false, since, listed = false, overrideMake, makeManaged = false, verifiedContent, landedContent, plannedContent } = {}) {
     saveRequest(title, expectedPaths);
     if (firstVersion && !/^[a-f0-9]{40}$/.test(since || '')) {
       throw new Error('--first-version requires --since <commit>: the sandbox head make status reported before the writes.');
@@ -1599,9 +1599,8 @@ export class MakeClient {
     // working-copy inventory never reads (a tracked .npmrc).
     const deploySave = listed || !!overrideMake;
     const notRead = deploySave ? notInventoried(before.workingFlat) : () => false;
-    const unread = overrideMake ? notRead : path => isMakeManaged(path) || notRead(path);
-    const expectedDiff = overrideMake ? overrideMake.expectedDiff : expectedPaths;
-    const changedFiles = requireFirstVersionPending(baseFlat, before.workingFlat, expectedDiff,
+    const unread = makeManaged ? path => isMakeManaged(path) || notRead(path) : notRead;
+    const changedFiles = requireFirstVersionPending(baseFlat, before.workingFlat, overrideMake?.expectedDiff || expectedPaths,
       { contentOnly: deploySave, skip: unread });
     if (overrideMake && expectedPaths.some(path => !overrideMake.allowedPaths.includes(path))) {
       throw new Error('Override save paths differ from the reviewed receipt.');

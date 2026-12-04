@@ -182,7 +182,7 @@ export async function runModeChange(client, { action, repo, firstVersion = false
   if (plan.delete) change = await client.deleteDurable(PROJECT_MARKER, { expectedSha256: plan.expectedSha256, firstVersion });
   const title = action === 'team' ? `figma-cli: team mode on (${plan.repo})` : 'figma-cli: team mode off';
   let version;
-  try { version = await client.saveCheckedVersion(title, requireModeTogglePaths(plan.paths), { firstVersion, since: plan.since ?? undefined }); }
+  try { version = await client.saveCheckedVersion(title, requireModeTogglePaths(plan.paths), { firstVersion, since: plan.since ?? undefined, makeManaged: true }); }
   catch (error) {
     if (!error.version) {
       const flags = [...(action === 'solo' ? [CONFIRM_FLAG] : []), ...(firstVersion ? ['--first-version', `--since ${plan.since}`] : [])];

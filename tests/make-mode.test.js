@@ -91,7 +91,7 @@ test('team mode on a never-saved file saves the marker as the first version sinc
   const result = await runModeChange(client, { action: 'team', repo, firstVersion: true }, { gh: gh(), home });
   const [write, save] = writes(calls);
   assert.deepEqual(write[3], { firstVersion: true });
-  assert.deepEqual(save[3], { firstVersion: true, since: head });
+  assert.deepEqual(save[3], { firstVersion: true, since: head, makeManaged: true });
   assert.deepEqual({ first: result.firstVersion, since: result.since, previous: result.previousGitSha }, { first: true, since: head, previous: null });
   // Without --first-version a never-saved file is refused before any write.
   const refused = fakeClient({ statuses: [before], vfs: [null] });
@@ -111,7 +111,7 @@ test('a never-saved file with a marker pending from outside make mode needs --si
   const { client, calls } = fakeClient({ statuses: [pending(), after], vfs: [marker] });
   const result = await runModeChange(client, { action: 'team', repo, firstVersion: true, since: saved }, { gh: gh(), home });
   assert.equal(result.change, 'save-existing');
-  assert.deepEqual(writes(calls).map(call => [call[0], call[3]]), [['save', { firstVersion: true, since: saved }], ['reload', undefined]]);
+  assert.deepEqual(writes(calls).map(call => [call[0], call[3]]), [['save', { firstVersion: true, since: saved, makeManaged: true }], ['reload', undefined]]);
 });
 
 test('team mode saves a marker that is already written but unsaved, without rewriting it', async t => {

@@ -357,7 +357,7 @@ class FakeMake {
       const actual = [...new Set([...this.sandbox.keys(), ...this.working.keys()])]
         .filter(path => !this.sandbox.has(path) || !this.working.has(path) || !this.sandbox.get(path).equals(this.working.get(path))).sort();
       assert.deepEqual(actual, overrideMake.expectedDiff);
-    } else assert.deepEqual(this.changed().filter(path => !isMakeManaged(path)), [...expectedPaths].sort());
+    } else assert.deepEqual(this.changed().filter(path => !(rest.makeManaged && isMakeManaged(path))), [...expectedPaths].sort());
     if (this.hooks.save === 'refused') throw new Error('Make version or pending file set changed before createVersion.');
     if (this.hooks.save === 'uncertain-no-save') {
       const error = new Error('Make version outcome is uncertain.');
