@@ -239,8 +239,10 @@ unexpected pending path is still refused.
 
 **First version.** A git-mode file that has never been saved (`make status`
 reports `hasBaseline: false`) has nothing to diff against. Make lists no pending
-files without a baseline, and its sandbox commits every write to its own git
-`main`, so the sandbox HEAD does not show the change either. `write`, `delete`
+files without a baseline. In the earlier Make model the sandbox committed
+each write to git `main`; December 2026 checkpoint files instead keep HEAD at
+`sourceCommit`. Neither model supplies a saved baseline for this first diff.
+`write`, `delete`
 and `save-version` refuse such a file unless `--first-version` is passed, and
 refuse the flag once the file has a saved version. To create the first version:
 
@@ -387,10 +389,9 @@ marker, and it skips the write gate for that one path:
   SHA-256 check. Each saves the change as its own Make version
   (`figma-cli: team mode on (<repo>)` / `figma-cli: team mode off`).
 - Make does not list paths under `.figma-cli/` as pending, so the save is checked
-  by file content: the working copy may differ from the saved version only in the
-  marker and Make-managed `.figma/make/` config, Make may list nothing pending,
-  and saved content must equal the working content that check read, even when
-  Make records a different file mode. `--first-version` does the same for a
+  against the saved tree: the working copy may differ only in the marker and
+  Make-managed `.figma/make/` config, Make may list nothing pending, and the
+  saved tree must match the checked working tree. `--first-version` does the same for a
   never-saved file against the sandbox head it reads itself before writing the
   marker, so no `--since` is needed. Only a marker already in the working copy
   but written outside `make mode` needs `--since <sha>`: the sandbox head
@@ -400,8 +401,6 @@ marker, and it skips the write gate for that one path:
 - It then reloads only that Make tab and checks that Make reports the new
   version as a clean baseline, and that the saved tree, the sandbox and the
   client VFS all hold exactly the new marker (or none).
-- If Make creates the version but the baseline or content check fails, a local
-  mode receipt records that version and the failure for recovery.
 - It refuses other listed pending paths or unsaved paths outside `.figma/make/`
   (`MAKE_MODE_OTHER_PENDING`), a marker naming another file or repo (`MAKE_MODE_MISMATCH`), an unusable marker
   on `team` (`MAKE_MARKER_INVALID`), and no-ops (`MAKE_MODE_UNCHANGED`). A marker
@@ -572,7 +571,7 @@ Normal deploy guards, each refusing with nothing written:
   Make-managed `.figma/make/` and no AI generation running. Since the Make
   checkpoint change observed between 2026-11-26 and 2026-12-02, saved additions
   may remain listed as pending and sandbox HEAD may stay at the saved commit's
-  `sourceCommit`. Those paths are accepted only when their working SHA-256
+  `sourceCommit`. Those paths are accepted only when the working git blob
   matches the saved blob, HEAD points to `refs/heads/main` at `sourceCommit`,
   and the saved commit has valid `Figma-Checkpoint-Metadata`. Missing metadata,
   changed content and unrelated pending paths refuse the deploy

@@ -177,9 +177,7 @@ class FakeMake {
         pendingCount: pendingPaths.length, pendingPaths, isLoading: false, error: this.trackerError },
       history: { generationInProgress: this.generating, latest: { versionNumber: this.version, gitSha: this.savedVersion } },
       head: this.head, headRef: 'ref: refs/heads/main',
-      ...(this.checkpointSource ? { checkpoint: { activeRef: 'refs/heads/main', sourceCommit: this.checkpointSource },
-        checkpointAddedSha256: new Map([...this.saved].filter(([path]) => !this.sandbox.has(path))
-          .map(([path, bytes]) => [path, sha256(bytes)])) } : {}),
+      ...(this.checkpointSource ? { checkpoint: { activeRef: 'refs/heads/main', sourceCommit: this.checkpointSource } } : {}),
       treeSource: this.hasBaseline && !missing ? 'saved-version' : 'sandbox-head', savedMissing: missing,
       makeFlat: this.flat(base), headFlat: this.flat(this.sandbox), workingFlat: this.flat(served),
       makeTree: this.tree(base), workingTree: this.tree(served),
@@ -2268,11 +2266,11 @@ describe('make deploy recovery', () => {
   it('verify keeps a pending tag through an unsaved Make edit and pushes it after the edit is saved', async t => {
     const { s, receiptPath, verify } = await tagPending(t);
     const reload = s.make.reloadPage.bind(s.make);
-    // As live, Make's sandbox commits an unsaved write, so the edit survives the reload with head ahead of the saved pointer.
+    // The older plain-save model can have an unsaved write with HEAD ahead of the saved pointer.
     s.make.reloadPage = async () => { s.make.calls.push(['reload']); return { reloaded: true }; };
     s.make.working.set('src/main.tsx', Buffer.from('an unsaved designer edit\n'));
     s.make.head = 'e'.repeat(40);
-    await refuses(verify(), 'DEPLOY_VERIFY_FAILED', /checkpoint metadata is missing.*stays at tag-pending/);
+    await refuses(verify(), 'DEPLOY_VERIFY_FAILED', /unsaved change.*stays at tag-pending/);
     assert.equal(readReceipt(receiptPath).stage, 'tag-pending');
     assert.deepEqual(s.p.tags(), []);
     s.make.commitVersion();
@@ -3563,13 +3561,31 @@ it('a checkpoint with saved additions is ready for a normal deploy', async t => 
   s.make.checkpointMode = true;
   s.make.checkpointSource = s.make.head = 'c'.repeat(40);
   s.make.sandbox.delete('src/saved.ts');
+  s.make.hooks.afterWrite = async () => assert.equal(s.make.head, 'c'.repeat(40));
   assert.deepEqual(s.make.pending(), ['src/saved.ts']);
   landChange(s, { 'src/new.ts': 'new\n' });
   const plan = await deployPlan(s.make, s.opts, s.deps);
   const applied = await deployApply(s.make, { ...s.opts, planPath: plan.planPath }, s.deps);
   assert.equal(applied.stage, 'deployed');
+  assert.equal(s.make.head, 'c'.repeat(40));
   assert.deepEqual(s.make.pending(), ['src/new.ts', 'src/saved.ts']);
   assert.deepEqual(s.p.tags(), ['make-deploy/0']);
+  assert.equal((await deployVerify(s.make, { ...s.opts, receiptPath: applied.receiptPath }, s.deps)).stage, 'deployed');
+});
+
+it('a moved checkpoint head stops before the next batch write', async t => {
+  const s = setup(t, { files: { ...BASE, 'src/saved.ts': 'saved\n' } });
+  s.make.checkpointMode = true;
+  s.make.checkpointSource = s.make.head = 'c'.repeat(40);
+  s.make.sandbox.delete('src/saved.ts');
+  const files = Object.fromEntries(Array.from({ length: 26 }, (_, n) => [`src/added-${String(n).padStart(2, '0')}.ts`, `file ${n}\n`]));
+  landChange(s, files);
+  const plan = await deployPlan(s.make, s.opts, s.deps);
+  let writes = 0;
+  s.make.hooks.afterWrite = async () => { if (++writes === 25) s.make.head = 'e'.repeat(40); };
+  await refuses(deployApply(s.make, { ...s.opts, planPath: plan.planPath }, s.deps), 'DEPLOY_MAKE_STATE', /checkpoint head moved before another write/);
+  assert.equal(writes, 25);
+  assert.equal(s.make.writes.some(([kind]) => kind === 'save'), false);
 });
 
 it('verify adopts an earlier re-save receipt when the checkpoint pointer stayed unchanged', async t => {

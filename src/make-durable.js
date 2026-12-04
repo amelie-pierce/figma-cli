@@ -126,8 +126,9 @@ export function requireGitMode(state, { firstVersion = false, overrideMake } = {
   return state;
 }
 
-// Make lists no pending files before its first version, and its sandbox commits
-// every write, so HEAD is no base either. The pending set is the difference
+// Make lists no pending files before its first version. Earlier sandboxes
+// committed writes; checkpoint sandboxes keep HEAD at sourceCommit. In either
+// case HEAD after the write is no saved base. The pending set is the difference
 // between a caller-named earlier sandbox commit and the working copy. It must
 // equal the expected paths exactly; unlisted root paths get no exception here.
 // A deploy compares content only (contentOnly): listing exposes no file mode,

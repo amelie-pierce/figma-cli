@@ -15,13 +15,12 @@ const entry = value => ({ mode: '100644', blob: value });
 
 function fixture(record) {
   const checkpoint = checkpointMetadata(Buffer.from(`tree ${'f'.repeat(40)}\n\n${record.savedMessage}`));
-  const added = new Map(record.pendingPaths.map(path => [path, sha(path)]));
   const makeFlat = new Map(record.pendingPaths.map(path => [path, entry(path)]));
   return {
     persistence: { mode: 'git', hasBaseline: true, savedVersion: record.savedVersion,
       pendingCount: record.pendingPaths.length, pendingPaths: [...record.pendingPaths], isLoading: false, error: false },
     treeSource: 'saved-version', head: record.head, headRef: record.headRef, checkpoint,
-    checkpointAddedSha256: added, workingSha256: new Map(added), makeFlat,
+    workingSha256: new Map(record.pendingPaths.map(path => [path, sha(path)])), makeFlat,
     workingFlat: new Map(makeFlat), headFlat: new Map(),
   };
 }
@@ -37,10 +36,10 @@ for (const record of states) test(`${record.fileKey}: saved checkpoint is a read
 test('checkpoint additions must match saved content and only those paths may remain pending', () => {
   const status = fixture(states[1]);
   const path = status.persistence.pendingPaths[0];
-  status.workingSha256.set(path, sha('human edit'));
+  status.workingFlat.set(path, entry('human edit'));
   assert.equal(savedBaseline(status).code, 'DEPLOY_MAKE_AHEAD');
   assert.throws(() => requireMakeReady(status, {}), { code: 'DEPLOY_MAKE_AHEAD' });
-  status.workingSha256.set(path, sha(path));
+  status.workingFlat.set(path, entry(path));
   status.headFlat.set(path, entry(path));
   assert.equal(savedBaseline(status).code, 'DEPLOY_MAKE_AHEAD');
   status.headFlat.delete(path);
@@ -59,6 +58,9 @@ test('tracked human edits and moved pointer are refused', () => {
   assert.throws(() => requireMakeReady(status, {}), { code: 'DEPLOY_MAKE_AHEAD' });
   status.workingFlat.set('src/App.tsx', entry('saved'));
   status.head = 'e'.repeat(40);
+  assert.equal(savedBaseline(status).code, 'DEPLOY_MAKE_AHEAD');
+  status.persistence.pendingPaths = [];
+  status.persistence.pendingCount = 0;
   assert.equal(savedBaseline(status).code, 'DEPLOY_MAKE_STATE');
   status.head = states[2].head;
   status.headRef = 'ref: refs/heads/other';
@@ -71,6 +73,8 @@ test('tracked human edits and moved pointer are refused', () => {
 test('missing and malformed checkpoint metadata fail closed when HEAD differs', () => {
   const status = fixture(states[0]);
   status.checkpoint = null;
+  status.persistence.pendingPaths = [];
+  status.persistence.pendingCount = 0;
   assert.equal(savedBaseline(status).code, 'DEPLOY_CHECKPOINT_METADATA');
   assert.throws(() => requireMakeReady(status, {}), { code: 'DEPLOY_CHECKPOINT_METADATA' });
   status.checkpoint = checkpointMetadata(Buffer.from(`tree ${'f'.repeat(40)}\n\nFigma-Checkpoint-Metadata:\n{broken`));

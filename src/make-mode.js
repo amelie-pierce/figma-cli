@@ -184,18 +184,6 @@ export async function runModeChange(client, { action, repo, firstVersion = false
   let version;
   try { version = await client.saveCheckedVersion(title, requireModeTogglePaths(plan.paths), { firstVersion, since: plan.since ?? undefined, makeManaged: true }); }
   catch (error) {
-    if (error.version) {
-      try {
-        error.receiptPath = writeModeReceipt({ schema: 'figma-cli/make-mode-receipt@1', at: now().toISOString(),
-          who: access?.login ?? null, action, fileKey, repo: plan.repo, firstVersion, path: PROJECT_MARKER,
-          change: summary.change, version: { id: error.version.versionId, number: error.version.versionNumber,
-            gitSha: error.version.gitSha, previousGitSha: error.version.previousGitSha },
-          ...(plan.markerSha256 ? { markerSha256: plan.markerSha256 } : {}),
-          ...(plan.removedMarkerSha256 ? { removedMarkerSha256: plan.removedMarkerSha256 } : {}),
-          ...(change?.backupPath ? { backupPath: change.backupPath } : {}),
-          verification: 'failed', error: error.message }, { home });
-      } catch (receiptError) { error.message += ` The local receipt also failed: ${receiptError.message}`; }
-    }
     if (!error.version) {
       const flags = [...(action === 'solo' ? [CONFIRM_FLAG] : []), ...(firstVersion ? ['--first-version', `--since ${plan.since}`] : [])];
       error.message += ` ${PROJECT_MARKER} is ${action === 'team' ? 'written' : 'removed'} but unsaved; run make mode ${action} again` +

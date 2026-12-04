@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { MakeClient } from '../src/make-client.js';
@@ -934,6 +935,52 @@ const markerWorking = new Map([...sinceFlat, ['.figma-cli/project.json', { mode:
 const savedStatus = (overrides = {}) => ({ persistence: state(), head, treeSource: 'saved-version', makeFlat: sinceFlat,
   workingFlat: markerWorking, workingTree: 'd'.repeat(40), makeTree: 'e'.repeat(40), ...overrides });
 
+test('real checked save carries LMA checkpoint additions through tracker, page guard and post-save baseline', async () => {
+  const lma = JSON.parse(readFileSync(new URL('./fixtures/make-checkpoint-states.json', import.meta.url)))[1];
+  const planned = 'src/new.ts';
+  const adds = flat(Object.fromEntries(lma.pendingPaths.map(path => [path, gitBlobSha(Buffer.from(path))])));
+  const savedFlat = new Map([...sinceFlat, ...adds]);
+  const workingFlat = new Map([...savedFlat, [planned, { mode: '100644', blob: gitBlobSha(Buffer.from('planned')) }]]);
+  const pending = [...lma.pendingPaths, planned].sort();
+  const checkpoint = { activeRef: 'refs/heads/main', sourceCommit: head };
+  const before = savedStatus({ persistence: state(pending), headRef: 'ref: refs/heads/main', checkpoint,
+    headFlat: sinceFlat, makeFlat: savedFlat, workingFlat, workingTree: 'd'.repeat(40) });
+  const after = { ...before, persistence: { ...state(pending), savedVersion: next }, makeFlat: workingFlat, workingTree: 'd'.repeat(40),
+    makeTree: 'd'.repeat(40) };
+  const { client, calls } = checkedClient({ before, after, drift: [before.persistence, after.persistence] });
+  const queue = [before, after];
+  client.projectStatus = async () => queue.length > 1 ? queue.shift() : queue[0];
+  let settled;
+  client._settleTracker = async (current, expected) => { settled = expected; return current; };
+  const result = await client.saveCheckedVersion('Deploy', [planned], { listed: true });
+  assert.deepEqual(settled, pending);
+  assert.deepEqual(calls.find(call => call[0] === 'action')[1].expectedPaths, pending);
+  assert.equal(result.verification, 'saved-version-clean-baseline; saved-content-matched');
+
+  const action = calls.find(call => call[0] === 'action')[1];
+  const prior = globalThis.document;
+  let created = 0;
+  const changes = { isGitSourceOfTruth: true, hasBaseline: true, baselineMakeVersionGitSha: base,
+    changedFiles: pending.map(path => ({ path })), isLoading: false, error: null };
+  globalThis.document = { querySelectorAll: () => [{ '__reactFiber$test': { memoizedProps: {
+    codeFileChanges: changes, state: { sandbox: { createVersion: async () => { created++; return { id: 'v', versionNumber: 9, gitSha: next }; } } },
+    chatController: { chatSdkState: { threadId: 'thread' } },
+  } } }] };
+  try {
+    assert.equal((await makeDurablePageAction(action)).gitSha, next);
+    changes.changedFiles = changes.changedFiles.slice(1);
+    assert.match((await makeDurablePageAction(action)).refused, /pending file set/);
+    assert.equal(created, 1);
+  } finally { globalThis.document = prior; }
+
+  const changed = { ...before, workingFlat: new Map(before.workingFlat) };
+  changed.workingFlat.set(lma.pendingPaths[0], { mode: '100644', blob: gitBlobSha(Buffer.from('human edit')) });
+  const refused = checkedClient({ before: changed });
+  refused.client._settleTracker = async (current, expected) => current;
+  await assert.rejects(refused.client.saveCheckedVersion('Deploy', [planned], { listed: true }), /other pending changes/);
+  assert.equal(refused.calls.some(call => call[0] === 'action'), false);
+});
+
 test('a checked version saves an unlisted path against the saved tree and verifies the tree', async () => {
   const { client, calls } = checkedClient({ before: savedStatus() });
   const result = await client.saveCheckedVersion('Mode', ['.figma-cli/project.json']);
@@ -941,6 +988,19 @@ test('a checked version saves an unlisted path against the saved tree and verifi
   assert.deepEqual({ first: action.firstVersion, paths: action.expectedPaths, sha: action.expectedGitSha }, { first: undefined, paths: [], sha: base });
   assert.deepEqual({ previous: result.previousGitSha, files: result.changedFiles, tree: result.tree, verification: result.verification },
     { previous: base, files: ['.figma-cli/project.json'], tree: 'd'.repeat(40), verification: 'saved-version-clean-baseline; saved-tree-matched' });
+});
+
+test('post-save waits within its deadline for the pending tracker to clear', async () => {
+  const before = savedStatus();
+  const clean = { ...afterStatus(), makeFlat: markerWorking, workingFlat: markerWorking };
+  const stale = { ...clean, persistence: { ...clean.persistence, pendingPaths: ['src/App.tsx'], pendingCount: 1 } };
+  const { client } = checkedClient({ before, after: clean });
+  const statuses = [before, stale, clean];
+  let reads = 0;
+  client.projectStatus = async () => { reads++; return statuses.length > 1 ? statuses.shift() : statuses[0]; };
+  const result = await client.saveCheckedVersion('Mode', ['.figma-cli/project.json']);
+  assert.equal(reads, 3);
+  assert.equal(result.verification, 'saved-version-clean-baseline; saved-tree-matched');
 });
 
 test('a created checkpoint save without metadata fails closed with its version and code', async () => {
@@ -1340,7 +1400,7 @@ test('project status exposes the sandbox head inventory when it differs from the
   assert.equal(status.workingFlat.has('src/new.ts'), true);
 });
 
-test('project status hashes a saved checkpoint addition against the working file', async () => {
+test('project status compares a saved checkpoint blob with the working file', async () => {
   const client = new MakeClient({ transport: { close() {} }, timeoutMs: 5000 });
   client.fileKey = 'ScratchKey';
   client._operation = fn => fn(Date.now() + 5000);
@@ -1358,7 +1418,7 @@ test('project status hashes a saved checkpoint addition against the working file
   client.inventoryProject = async () => ({ state: pending,
     inventory: new Map([['src/new.ts', { blob, sha256: hash(bytes) }]]), contents: new Map(), excluded: [], batches: 1 });
   const status = await client.projectStatus();
-  assert.equal(status.checkpointAddedSha256.get('src/new.ts'), hash(bytes));
+  assert.equal(status.makeFlat.get('src/new.ts').blob, status.workingFlat.get('src/new.ts').blob);
   assert.equal(status.workingSha256.get('src/new.ts'), hash(bytes));
   assert.equal(savedBaseline(status).ok, true);
 });
@@ -1786,43 +1846,6 @@ test('save-version --first-version saves an expected Make-managed path and refus
   const unexpected = firstVersionClient({ statuses: [beforeStatus({ workingFlat: new Map([...withManaged, ['src/probe.ts', { mode: '100644', blob: '3'.repeat(40) }]]) })] });
   await assert.rejects(unexpected.client.saveFirstVersion('First', ['src/probe.ts'], { since }), /unrelated or missing.*\.figma\/make\/site\.json/);
   assert.equal(unexpected.calls.some(call => call[0] === 'first'), false);
-});
-
-test('guarded re-save rechecks pointer, trees, head, pending set and planned hashes before creating a version', async () => {
-  const path = 'src/App.tsx', digest = hash('same'), tree = 'd'.repeat(40);
-  const before = savedStatus({ persistence: { ...state([path]), pendingCount: 1 }, makeFlat: sinceFlat, headFlat: sinceFlat,
-    workingFlat: sinceFlat, makeTree: tree, workingTree: tree, workingSha256: new Map([[path, digest]]) });
-  const pin = { savedVersion: base, head, tree };
-  const mutations = [
-    s => { s.persistence.savedVersion = next; }, s => { s.head = next; },
-    s => { s.makeTree = next; },
-    s => { s.headFlat = new Map([...sinceFlat, ['.figma/design-context/notes.md', { mode: '100644', blob: '9'.repeat(40) }]]); },
-    s => { s.persistence.pendingPaths = ['src/foreign.ts']; }, s => { s.persistence.pendingCount = 2; },
-    s => { s.workingSha256.set(path, hash('other')); },
-  ];
-  for (const mutate of mutations) {
-    const status = { ...before, persistence: { ...before.persistence }, workingSha256: new Map(before.workingSha256) };
-    mutate(status);
-    const { client, calls } = checkedClient({ before: status });
-    await assert.rejects(client.saveCheckedVersion('re-save', [path], { listed: true, resavePin: pin, plannedContent: new Map([[path, digest]]) }), /guarded re-save/);
-    assert.equal(calls.some(call => call[0] === 'action'), false);
-  }
-});
-
-test('guarded re-save uses the exact pending additions even though the saved content is unchanged', async () => {
-  const path = 'src/App.tsx', digest = hash('same'), tree = 'd'.repeat(40);
-  // The saved tree tracks a .npmrc the working inventory never reads, so the working tree differs from it.
-  const tracked = new Map([...sinceFlat, ['.npmrc', { mode: '100644', blob: '9'.repeat(40) }]]);
-  const before = savedStatus({ persistence: { ...state([path]), pendingCount: 1 }, makeFlat: tracked, headFlat: tracked,
-    workingFlat: sinceFlat, makeTree: tree, workingTree: 'e'.repeat(40), workingSha256: new Map([[path, digest]]) });
-  const after = { ...afterStatus(tree), makeFlat: tracked, workingFlat: sinceFlat };
-  const { client, calls } = firstVersionClient({ statuses: [before, after],
-    version: { id: 'version-id', versionNumber: 9, gitSha: next },
-    drift: [before.persistence, { ...state(), savedVersion: next }] });
-  const result = await client.saveCheckedVersion('re-save', [path], { listed: true,
-    plannedContent: new Map([[path, digest]]), resavePin: { savedVersion: base, head, tree } });
-  assert.equal(result.tree, tree);
-  assert.deepEqual(calls.filter(call => call[0] === 'first'), [['first', undefined, [path]]]);
 });
 
 test('a checked save reports the created version when focus-emulation cleanup fails after createVersion', async () => {

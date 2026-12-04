@@ -6,10 +6,10 @@ import { join, resolve } from 'node:path';
 import { isIgnored, parseIgnore } from './git-tree.js';
 import { batchBarred, chunkBatch, DEPENDENCY_FILES } from './make-batch.js';
 import { requireGitMode, TREE_HIDDEN_ROOT_FILES } from './make-durable.js';
-import { savedBaseline, savedCheckpointAdds } from './make-checkpoint.js';
+import { savedBaseline, savedCheckpointAdds, savedHead } from './make-checkpoint.js';
 import { requireLocalVendorUnedited } from './make-vendor-lock.js';
 import { isSizeChecked, sizeWarnings } from './make-size.js';
-import { notInventoried, unreadDiffer } from './make-unread.js';
+import { notInventoried } from './make-unread.js';
 import { reloadReminder, staleSaveNotice, staleTabNotice, untaggedDeployNotice } from './make-deploy-notices.js';
 import { importOrder } from './make-deploy-order.js';
 import { nextDeploySequence } from './make-deploy-runner.js';
@@ -576,6 +576,7 @@ export function buildPlan({ fileKey, repo, n, main, status, base, mainBytes, ove
   const plan = { schema: PLAN_SCHEMA, fileKey, repo, trunk: TRUNK, n, tag: `${TAG_PREFIX}${n}`,
     mainCommit: main.commit, mainTree: main.tree,
     makeBefore: { versionGitSha: status.persistence.savedVersion, tree: status.makeTree,
+      ...(status.checkpoint?.sourceCommit && !overrideMake ? { checkpointSource: status.checkpoint.sourceCommit } : {}),
       ...(overrideMake ? { head: status.head, workingTree: status.workingTree, treeSource: status.treeSource,
         tracker: { hasBaseline: status.persistence.hasBaseline, error: status.persistence.error,
           isLoading: status.persistence.isLoading, pendingPaths: status.persistence.pendingPaths },
@@ -868,6 +869,18 @@ function plannedState(receipt, status, plannedBytes) {
   return { files };
 }
 
+async function checkCheckpointBeforeWrite(client, receipt, mainBytes) {
+  if (!receipt.makeBefore.checkpointSource || receipt.mode === 'override-make') return;
+  const status = await client.projectStatus();
+  const head = savedHead(status);
+  if (!head.ok || status.checkpoint?.sourceCommit !== receipt.makeBefore.checkpointSource) {
+    stop(receipt, null, 'writing', `Make checkpoint head moved before another write: ${head.reason ?? 'sourceCommit changed'}. No version was saved. Run ${recovery(receipt)}.`,
+      head.ok ? 'DEPLOY_MAKE_STATE' : head.code);
+  }
+  const checked = plannedState(receipt, status, mainBytes);
+  if (checked.problem) stop(receipt, null, 'writing', `Make changed before another write: ${checked.problem}. No version was saved. Run ${recovery(receipt)}.`, checked.code);
+}
+
 const recordWrite = (receipt, file, backupPath, extra = {}) => {
   receipt.completedWrites.push({ path: file.path, op: file.op, backupPath: backupPath ?? null, ...extra });
   if (!extra.uncertain && !extra.backupOnly && !extra.confirmedOnResume) {
@@ -898,6 +911,7 @@ const recordWrite = (receipt, file, backupPath, extra = {}) => {
 // and a file not at main's content stop the deploy, and --resume continues from
 // what Make holds.
 async function writeBatch(client, receipt, files, { mainBytes, home, deps }) {
+  await checkCheckpointBeforeWrite(client, receipt, mainBytes);
   const writeStarted = Date.now();
   const byPath = new Map(files.map(file => [file.path, file]));
   const expectedOf = (file, status) => (status ? status.workingSha256.get(file.path) ?? null
@@ -1022,6 +1036,7 @@ async function writeFiles(client, receipt, todo, { mainBytes, home, deps, final 
   for (const file of ordered) {
     if (receipt.mode !== 'override-make' && !file.placeholder && !batchBarred(file.path)) { run.push(file); idle = null; continue; }
     await flush();
+    await checkCheckpointBeforeWrite(client, receipt, mainBytes);
     const probe = idle;
     idle = null;
     const writeStarted = Date.now();
@@ -1691,7 +1706,7 @@ export async function deployAbort(client, { receiptPath, dir } = {}, deps = {}) 
       : (unsaved.length ? `unsaved paths ${JSON.stringify(unsaved)}` : null);
     if (!todo.length && !differs && JSON.stringify([...pending].sort()) === JSON.stringify([...originalPending].sort())) break;
     const unrestorable = checked.files.filter(file => noOriginal(file) && status.workingFlat.get(file.path)?.blob !== status.makeFlat.get(file.path)?.blob);
-    if (!todo.length && !pending.length && unrestorable.length) {
+    if (!todo.length && JSON.stringify([...pending].sort()) === JSON.stringify([...originalPending].sort()) && unrestorable.length) {
       const named = unrestorable.map(file => `${file.path} (working sha256 ${status.workingSha256.get(file.path) ?? 'none'}, saved blob ${status.makeFlat.get(file.path)?.blob ?? 'none'})`);
       stopAbort(null, `Restored ${restored.size} file(s), but Make's working tree ${status.workingTree} still differs from saved tree ${receipt.makeBefore.tree} in ` +
         `${named.join(', ')}. The receipt has no backup of it: Make had already changed it before the deploy started. ` +

@@ -6,7 +6,7 @@ date: 2026-10-14
 
 # Make project status and solo/team mode
 
-`make status` is the read-only base for the GitHub-first collaboration flow: GitHub `main` is the source of truth and Make is a deploy target. The join key between Make and GitHub is the **git tree SHA**, because Make's sandbox commits and GitHub's mirror commits have different SHAs for the same tree.
+`make status` is the read-only base for the GitHub-first collaboration flow: GitHub `main` is the source of truth and Make is a deploy target. The join key between Make and GitHub is the **git tree SHA**, because Make's saved commits and GitHub's mirror commits have different SHAs for the same tree. Since the checkpoint change observed between 2026-11-26 and 2026-12-02, a saved Make checkpoint may name a separate `sourceCommit` while sandbox HEAD stays there.
 
 ## Tree SHAs
 
