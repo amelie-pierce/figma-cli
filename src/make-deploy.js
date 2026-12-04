@@ -1718,17 +1718,16 @@ export async function deployAbort(client, { receiptPath, dir } = {}, deps = {}) 
 
 // --- verify ------------------------------------------------------------------
 
-// After a fresh-sandbox reload: Make's saved version and tree must be the
-// deploy's. An uncertain receipt is finalised; a missing tag is pushed.
-// Only the recorded saved-drift version with identical saved/working content
-// and pending planned additions can be re-saved. This decision is read-only.
+// Only an override receipt's recorded saved-drift version with identical
+// saved/working content and pending planned additions can be re-saved. This
+// decision is read-only.
 export function resavePaths(status, receipt, mainFlat) {
   const state = status.persistence;
-  if (receipt.stage !== 'saved-drift' || receipt.resave || receipt.outcome === 'ok' ||
+  if (receipt.mode !== 'override-make' || receipt.stage !== 'saved-drift' || receipt.resave || receipt.outcome === 'ok' ||
       !SHA.test(receipt.makeAfter?.versionGitSha || '') || !SHA.test(receipt.makeAfter?.tree || '') || !SHA.test(status.head || '') ||
       state?.mode !== 'git' || !state.hasBaseline || state.isLoading || state.error ||
       state.savedVersion !== receipt.makeAfter.versionGitSha || status.treeSource !== 'saved-version' ||
-      status.makeTree !== receipt.makeAfter.tree || status.workingTree !== status.makeTree ||
+      status.makeTree !== receipt.makeAfter.tree ||
       !Array.isArray(state.pendingPaths) || !state.pendingPaths.length || state.pendingCount !== state.pendingPaths.length ||
       new Set(state.pendingPaths).size !== state.pendingPaths.length ||
       contentDiff(status.workingFlat, status.makeFlat, notInventoried(status.workingFlat)).length ||
@@ -1738,6 +1737,25 @@ export function resavePaths(status, receipt, mainFlat) {
   return [...state.pendingPaths].sort();
 }
 
+// A guarded re-save is adopted only from a fresh reload and never saved again:
+// Make's saved pointer must be the version the attempt recorded or, when none
+// was recorded, a direct successor of the version before it. It must hold the
+// previous saved tree and main's content, with nothing pending and the sandbox
+// head at the pointer.
+async function resaveProblems(client, status, receipt, mainFlat) {
+  const { resave, makeAfter } = receipt;
+  const pointer = status.persistence?.savedVersion;
+  const adopted = resave.versionGitSha ? pointer === resave.versionGitSha
+    : SHA.test(pointer || '') && pointer !== resave.previousVersionGitSha &&
+      JSON.stringify(await client.versionParents(pointer)) === JSON.stringify([resave.previousVersionGitSha]);
+  const problems = adopted ? [] : [`Make's saved pointer is ${pointer ?? 'none'}, not ` +
+    (resave.versionGitSha ? `the re-saved version ${resave.versionGitSha}` : `a direct successor of ${resave.previousVersionGitSha}`)];
+  if (status.treeSource !== 'saved-version' || status.makeTree !== makeAfter.tree) problems.push(`its saved tree is ${status.makeTree ?? 'unknown'}, not ${makeAfter.tree}`);
+  return [...problems, ...driftProblems(status, { ...receipt, makeAfter: { versionGitSha: pointer } }, mainFlat)];
+}
+
+// After a fresh-sandbox reload: Make's saved version and tree must be the
+// deploy's. An uncertain receipt is finalised; a missing tag is pushed.
 export async function deployVerify(client, { dir, receiptPath } = {}, deps = {}) {
   deps = defaults(deps);
   const receipt = readReceipt(receiptPath);
@@ -1802,37 +1820,47 @@ export async function deployVerify(client, { dir, receiptPath } = {}, deps = {})
     }
     receipt.makeAfter = makeAfter;
   }
-  if (receipt.resave?.state === 'attempted') {
-    fail('A guarded re-save was already attempted and its outcome is unconfirmed. Inspect Make and the receipt; do not retry.',
-      'DEPLOY_SAVE_UNCERTAIN', { receiptPath: receipt.receiptPath });
-  }
   const paths = resavePaths(status, receipt, mainFlat);
   if (paths) {
     await requireAdmin(receipt.repo, deps.gh);
-    const previous = { ...receipt.makeAfter };
-    receipt.resave = { state: 'attempted', previousVersionGitSha: previous.versionGitSha, paths };
+    receipt.resave = { state: 'attempted', previousVersionGitSha: receipt.makeAfter.versionGitSha, paths };
     receipt.stage = 'save-uncertain';
     saveReceipt(receipt); // A crash or uncertain save must never trigger a second save.
     let version;
     try {
       version = await client.saveCheckedVersion(`deploy ${short(receipt.mainCommit)} (re-save)`, paths, {
         listed: true, ...plannedHashes(receipt.plan, paths),
-        resavePin: { savedVersion: previous.versionGitSha, tree: previous.tree, head: status.head },
+        resavePin: { savedVersion: receipt.makeAfter.versionGitSha, tree: receipt.makeAfter.tree, head: status.head },
       });
-      status = await client.projectStatus();
-      state = status.persistence;
-      if (!SHA.test(version.gitSha || '') || version.gitSha === previous.versionGitSha ||
-          version.tree !== previous.tree || status.makeTree !== previous.tree || status.workingTree !== previous.tree ||
-          state?.savedVersion !== version.gitSha || state.pendingCount !== 0 || !Array.isArray(state.pendingPaths) || state.pendingPaths.length !== 0 || status.head !== state.savedVersion ||
-          driftProblems(status, { ...receipt, makeAfter: { versionGitSha: version.gitSha } }, mainFlat).length) {
-        throw new Error('The re-saved version did not preserve the tree and clean head.');
-      }
     } catch (error) {
-      fail(`Guarded re-save was not confirmed: ${error.message}. Do not retry; inspect Make and the receipt.`, 'DEPLOY_SAVE_UNCERTAIN', { receiptPath: receipt.receiptPath });
+      if (!error.version && !error.createVersionCalled) {
+        delete receipt.resave;
+        stop(receipt, error, 'saved-drift', `Make refused the guarded re-save before creating a version: ${error.message} Nothing was saved; ` +
+          `run ${recovery(receipt)} again once Make is idle.`, 'DEPLOY_VERIFY_FAILED');
+      }
+      version = error.version;
+      receipt.error = error.message;
     }
-    receipt.makeAfter = { versionId: version.versionId, versionNumber: version.versionNumber, versionGitSha: version.gitSha, tree: version.tree };
-    receipt.resave = { ...receipt.resave, state: 'confirmed', versionGitSha: version.gitSha };
+    if (version) receipt.resave = { ...receipt.resave, versionId: version.versionId, versionNumber: version.versionNumber, versionGitSha: version.gitSha };
+    saveReceipt(receipt);
+    await client.reloadPage({ allowError: true });
+    await waitForReloadFilesystem(client, receipt, deps);
+    status = await client.projectStatus();
+    state = status.persistence;
+  }
+  if (receipt.resave?.state === 'attempted') {
+    const problems = await resaveProblems(client, status, receipt, mainFlat);
+    if (problems.length) {
+      fail(`The guarded re-save is unconfirmed after a fresh reload: ${problems.join('; ')}. It is never retried; ` +
+        `inspect Make's version history, and --verify only rechecks Make. Receipt: ${receipt.receiptPath}.`,
+      'DEPLOY_SAVE_UNCERTAIN', { receiptPath: receipt.receiptPath });
+    }
+    const latest = status.history?.latest?.gitSha === state.savedVersion ? status.history.latest.versionNumber : null;
+    receipt.makeAfter = { versionId: receipt.resave.versionId ?? null, versionNumber: receipt.resave.versionNumber ?? latest,
+      versionGitSha: state.savedVersion, tree: status.makeTree };
+    receipt.resave = { ...receipt.resave, state: 'confirmed', versionGitSha: state.savedVersion };
     receipt.stage = 'saved';
+    receipt.error = null;
     saveReceipt(receipt);
   }
   const problems = driftProblems(status, receipt, mainFlat);
@@ -1848,8 +1876,9 @@ export async function deployVerify(client, { dir, receiptPath } = {}, deps = {})
   if (problems.length) {
     const saved = state?.savedVersion === receipt.makeAfter.versionGitSha;
     if (saved && receipt.stage !== 'saved-drift') receipt.makeAfter.tree = status.makeTree;
+    const resave = saved && resavePaths(status, { ...receipt, stage: 'saved-drift' }, mainFlat);
     stop(receipt, null, 'saved-drift', `Verification after a fresh reload failed: ${problems.join('; ')}.` +
-      (saved ? ' The next dry run plans from this version.'
+      (saved ? ` The next dry run plans from this version${resave ? `; running --verify again performs the guarded re-save of the ${resave.length} pending added file(s)` : ''}.`
         : ` Make has moved past version ${receipt.makeAfter.versionNumber ?? short(receipt.makeAfter.versionGitSha)}; the next dry run checks Make against the last deploy tag.`),
       'DEPLOY_VERIFY_FAILED');
   }

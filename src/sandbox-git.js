@@ -198,6 +198,13 @@ export class SandboxGit {
     return out;
   }
 
+  // A commit's parent SHAs, in header order.
+  async parents(sha) {
+    const { type, content } = await this.object(sha);
+    if (type !== 'commit') throw new Error(`Make sandbox object ${sha} is not a commit.`);
+    return [...content.toString('utf8').split('\n\n')[0].matchAll(/^parent ([a-f0-9]{40})$/gm)].map(match => match[1]);
+  }
+
   // Whether ancestor is head itself or reachable through its parents. A missing
   // object fails closed through object().
   async reaches(head, ancestor, limit = 5000) {
@@ -209,10 +216,7 @@ export class SandboxGit {
       if (seen.has(sha)) continue;
       seen.add(sha);
       if (seen.size > limit) throw new Error('Make sandbox history exceeds the ancestry limit.');
-      const { type, content } = await this.object(sha);
-      if (type !== 'commit') throw new Error(`Make sandbox object ${sha} is not a commit.`);
-      const header = content.toString('utf8').split('\n\n')[0];
-      for (const match of header.matchAll(/^parent ([a-f0-9]{40})$/gm)) queue.push(match[1]);
+      queue.push(...await this.parents(sha));
     }
     return false;
   }

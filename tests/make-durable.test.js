@@ -1761,7 +1761,7 @@ test('guarded re-save rechecks pointer, trees, head, pending set and planned has
   const pin = { savedVersion: base, head, tree };
   const mutations = [
     s => { s.persistence.savedVersion = next; }, s => { s.head = next; },
-    s => { s.makeTree = next; }, s => { s.workingTree = next; },
+    s => { s.makeTree = next; },
     s => { s.persistence.pendingPaths = ['src/foreign.ts']; }, s => { s.persistence.pendingCount = 2; },
     s => { s.workingSha256.set(path, hash('other')); },
   ];
@@ -1776,9 +1776,11 @@ test('guarded re-save rechecks pointer, trees, head, pending set and planned has
 
 test('guarded re-save uses the exact pending additions even though the saved content is unchanged', async () => {
   const path = 'src/App.tsx', digest = hash('same'), tree = 'd'.repeat(40);
-  const before = savedStatus({ persistence: { ...state([path]), pendingCount: 1 }, makeFlat: sinceFlat,
-    workingFlat: sinceFlat, makeTree: tree, workingTree: tree, workingSha256: new Map([[path, digest]]) });
-  const after = { ...afterStatus(tree), makeFlat: sinceFlat, workingFlat: sinceFlat };
+  // The saved tree tracks a .npmrc the working inventory never reads, so the working tree differs from it.
+  const tracked = new Map([...sinceFlat, ['.npmrc', { mode: '100644', blob: '9'.repeat(40) }]]);
+  const before = savedStatus({ persistence: { ...state([path]), pendingCount: 1 }, makeFlat: tracked,
+    workingFlat: sinceFlat, makeTree: tree, workingTree: 'e'.repeat(40), workingSha256: new Map([[path, digest]]) });
+  const after = { ...afterStatus(tree), makeFlat: tracked, workingFlat: sinceFlat };
   const { client, calls } = firstVersionClient({ statuses: [before, after],
     version: { id: 'version-id', versionNumber: 9, gitSha: next },
     drift: [before.persistence, { ...state(), savedVersion: next }] });

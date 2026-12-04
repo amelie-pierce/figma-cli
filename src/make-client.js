@@ -1574,7 +1574,7 @@ export class MakeClient {
       const paths = [...(state?.pendingPaths || [])].sort();
       if (!listed || firstVersion || overrideMake || !(plannedContent instanceof Map) || !expectedPaths.length ||
           before.treeSource !== 'saved-version' || state?.savedVersion !== resavePin.savedVersion ||
-          before.head !== resavePin.head || before.makeTree !== resavePin.tree || before.workingTree !== resavePin.tree ||
+          before.head !== resavePin.head || before.makeTree !== resavePin.tree ||
           state.pendingCount !== paths.length || JSON.stringify(paths) !== JSON.stringify([...expectedPaths].sort()) ||
           expectedPaths.some(path => !/^[a-f0-9]{64}$/.test(plannedContent.get(path) || '') || before.workingSha256?.get(path) !== plannedContent.get(path))) {
         throw new Error('Make state changed before the guarded re-save.');
@@ -2037,6 +2037,15 @@ export class MakeClient {
       ...(classifyText ? { workingText: new Map([...scan.inventory].map(([path, file]) => [path, file.text])) } : {}),
       excluded: scan.excluded, excludeSource: scan.excludeSource, lfsPaths, isLfs,
       markerBytes: scan.contents.get(PROJECT_MARKER) ?? null, batches: scan.batches };
+  }
+
+  // The parent commits of a Make version, read from the sandbox git objects.
+  versionParents(sha) {
+    return this._operation(async deadline => {
+      const bridge = await this._fileBridge(deadline);
+      try { return await this._sandboxGit(bridge).parents(sha); }
+      finally { await bridge.dispose(); }
+    });
   }
 
   // UTF-8 text of paths in the saved version's own tree, read from the sandbox
