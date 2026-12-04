@@ -575,7 +575,7 @@ Normal deploy guards, each refusing with nothing written:
   Make's saved tree. No earlier deploy of the file may be unfinished
   (`DEPLOY_UNFINISHED` names the recovery command).
 
-Mode changes and deploys save Make versions from its working copy, including its current `.figma/make/` config. Deploy never writes or deletes that config.
+Mode changes and normal deploys save Make versions from its working copy, including its current `.figma/make/` config. Deploy never writes, creates or deletes that config, and `--abort` leaves it as Make holds it. An `--override-make` deploy still refuses a `.figma/make/` difference (see below).
 
 The normal plan compares `main`'s tree with Make's saved tree by content (Make commits
 files it writes as `100644`, so mode-only differences are listed, not written).

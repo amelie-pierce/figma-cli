@@ -2096,11 +2096,14 @@ describe('make deploy recovery', () => {
     assert.ok(s.make.calls.filter(([kind, path]) => kind === 'delete' && path === 'src/Card.tsx').length >= 2);
   });
 
-  it('reports a working-tree mismatch and leaves the abort unfinished', async t => {
+  it('reports a working-copy mismatch and leaves the abort unfinished', async t => {
     const { s, receiptPath } = await interrupted(t);
     const projectStatus = s.make.projectStatus.bind(s.make);
-    s.make.projectStatus = async () => ({ ...await projectStatus(), workingTree: 'f'.repeat(40) });
-    await refuses(deployAbort(s.make, { receiptPath }, s.deps), 'DEPLOY_WRITE_FAILED', /working tree f+ != saved tree/);
+    s.make.projectStatus = async () => {
+      const status = await projectStatus();
+      return { ...status, makeFlat: new Map([...status.makeFlat, ['src/App.tsx', { mode: '100644', blob: 'f'.repeat(40) }]]) };
+    };
+    await refuses(deployAbort(s.make, { receiptPath }, s.deps), 'DEPLOY_WRITE_FAILED', /unsaved paths \["src\/App\.tsx"\]/);
     const receipt = readReceipt(receiptPath);
     assert.equal(receipt.stage, 'writing');
     assert.equal(receipt.outcome, 'uncertain');
@@ -2764,6 +2767,12 @@ describe('make deploy ignore list', () => {
     // A Make-only file the list names, added later, is outside the check too; any other path is not.
     for (const flat of [status.makeFlat, status.workingFlat]) flat.set('scripts/later.sh', { mode: '100644', blob: 'e'.repeat(40) });
     assert.deepEqual(driftProblems(status, receipt, mainFlat), []);
+    // Make's own config may differ from the saved copy; any other unsaved path may not.
+    status.workingFlat.set('.figma/make/site.json', { mode: '100644', blob: 'd'.repeat(40) });
+    assert.deepEqual(driftProblems(status, receipt, mainFlat), []);
+    status.workingFlat.set('src/unsaved.ts', { mode: '100644', blob: 'd'.repeat(40) });
+    assert.match(driftProblems(status, receipt, mainFlat).join(), /unsaved path\(s\) \["src\/unsaved\.ts"\]/);
+    status.workingFlat.delete('src/unsaved.ts');
     for (const flat of [status.makeFlat, status.workingFlat]) flat.set('src/extra.ts', { mode: '100644', blob: 'e'.repeat(40) });
     assert.match(driftProblems(status, receipt, mainFlat).join(), /src\/extra\.ts/);
   });
@@ -3437,16 +3446,39 @@ it('readiness ignores only Make-managed unsaved config', () => {
 });
 
 
-it('deploy preserves Make-managed working config through a version without writing it', async t => {
+const managedConfig = t => {
   const s = setup(t);
   const path = '.figma/make/site.json';
   s.make.saved.set(path, Buffer.from('{}\n'));
   s.make.sandbox.set(path, Buffer.from('{}\n'));
   s.make.working.set(path, Buffer.from('{"site":true}\n'));
   landChange(s);
+  return { s, path };
+};
+const touches = (s, path) => s.make.calls.some(([kind, target]) => ['write', 'delete'].includes(kind) && target === path);
+
+
+it('deploy saves with Make-managed working config unsaved and never writes it', async t => {
+  const { s, path } = managedConfig(t);
   const plan = await deployPlan(s.make, s.opts, s.deps);
   assert.equal(plan.files.some(file => file.path === path), false);
-  await deployApply(s.make, { ...s.opts, planPath: plan.planPath }, s.deps);
-  assert.equal(s.make.saved.get(path).toString(), '{"site":true}\n');
-  assert.equal(s.make.calls.some(([kind, target]) => ['write', 'delete'].includes(kind) && target === path), false);
+  const applied = await deployApply(s.make, { ...s.opts, planPath: plan.planPath }, s.deps);
+  assert.equal(applied.stage, 'deployed');
+  assert.equal(touches(s, path), false);
+});
+
+
+it('abort finishes with Make-managed working config unsaved and leaves it alone', async t => {
+  const { s, path } = managedConfig(t);
+  const original = [...s.make.working].map(([file, bytes]) => [file, bytes.toString()]).sort();
+  const plan = await deployPlan(s.make, s.opts, s.deps);
+  s.make.hooks.save = 'refused';
+  const error = await deployApply(s.make, { ...s.opts, planPath: plan.planPath }, s.deps).catch(cause => cause);
+  assert.equal(error.code, 'DEPLOY_WRITE_FAILED');
+  assert.equal(readReceipt(error.receiptPath).stage, 'written');
+  const aborted = await deployAbort(s.make, { receiptPath: error.receiptPath }, s.deps);
+  assert.equal(aborted.outcome, 'aborted');
+  assert.equal(readReceipt(error.receiptPath).outcome, 'aborted');
+  assert.deepEqual([...s.make.working].map(([file, bytes]) => [file, bytes.toString()]).sort(), original);
+  assert.equal(touches(s, path), false);
 });

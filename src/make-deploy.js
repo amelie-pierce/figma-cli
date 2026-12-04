@@ -431,6 +431,14 @@ export function contentDiff(a, b, skip = () => false) {
   return [...new Set([...a.keys(), ...b.keys()])].filter(path => !skip(path) && a.get(path)?.blob !== b.get(path)?.blob).sort();
 }
 
+// Paths Make's working copy holds unsaved, by content. A path the inventory
+// never reads is not one, nor is Make's own config: its version carries
+// Make's working copy, and deploy never writes, creates or deletes it.
+function unsavedEdits(status) {
+  const unread = notInventoried(status.workingFlat);
+  return contentDiff(status.workingFlat, status.makeFlat, path => isMakeManaged(path) || unread(path));
+}
+
 // mainFlat: a lockfile Make's own install rewrote to main's content is not an
 // edit (the deploy writes it again through the client).
 export function requireMakeReady(status, ui, mainFlat = new Map()) {
@@ -441,8 +449,8 @@ export function requireMakeReady(status, ui, mainFlat = new Map()) {
   if (state.pendingPaths.length) fail(`Make has ${state.pendingPaths.length} unsaved change(s) ${JSON.stringify(state.pendingPaths)}. Nothing was deployed.`, 'DEPLOY_MAKE_AHEAD');
   if (status.treeSource !== 'saved-version') fail('Make\'s saved version was not readable as the deploy base.', 'DEPLOY_MAKE_STATE');
   if (status.history?.generationInProgress) fail('A Make AI generation is running. Nothing was deployed.', 'DEPLOY_MAKE_BUSY');
-  const unsaved = contentDiff(status.workingFlat, status.makeFlat, notInventoried(status.workingFlat))
-    .filter(path => !isMakeManaged(path) && !(isLockfile(path) && status.workingFlat.get(path)?.blob === mainFlat.get(path)?.blob));
+  const unsaved = unsavedEdits(status)
+    .filter(path => !(isLockfile(path) && status.workingFlat.get(path)?.blob === mainFlat.get(path)?.blob));
   if (unsaved.length) fail(`Make's working copy has unsaved edits in ${JSON.stringify(unsaved)}. Nothing was deployed.`, 'DEPLOY_MAKE_AHEAD');
   return state;
 }
@@ -849,7 +857,7 @@ function plannedState(receipt, status, plannedBytes) {
     ? [...new Set([...original.keys(), ...status.workingFlat.keys()])]
       .filter(path => !planned.has(path) && (status.workingSha256.get(path) ?? null) !== (original.get(path) ?? null) &&
         !(receipt.saveRefusals && (status.workingSha256.get(path) ?? null) === (saved.get(path) ?? null)))
-    : [...new Set([...contentDiff(status.workingFlat, status.makeFlat, notInventoried(status.workingFlat)), ...(state.pendingPaths || [])])].filter(path => !planned.has(path) && !isMakeManaged(path));
+    : [...new Set([...unsavedEdits(status), ...(state.pendingPaths || [])])].filter(path => !planned.has(path));
   if (others.length) return { problem: `Make has unsaved changes outside the deploy ${JSON.stringify(others)}`, code: 'DEPLOY_MAKE_AHEAD' };
   const files = classify(receipt, status, plannedBytes);
   const odd = files.filter(file => file.state === 'other').map(file => file.path);
@@ -1340,7 +1348,7 @@ export function driftProblems(status, receipt, mainFlat) {
     problems.push(`Make's saved version is ${state?.savedVersion ?? 'none'}, not ${receipt.makeAfter.versionGitSha}`);
   }
   if (receipt.mode === 'override-make' && state?.savedVersion !== status.head) problems.push('Make sandbox head is not its saved pointer');
-  const unsaved = contentDiff(status.workingFlat, status.makeFlat, notInventoried(status.workingFlat));
+  const unsaved = unsavedEdits(status);
   if (unsaved.length) problems.push(`${unsaved.length} unsaved path(s) ${JSON.stringify(unsaved.slice(0, 20))}`);
   const differ = contentDiff(status.makeFlat, mainFlat, skipOf(receipt.plan));
   if (differ.length) problems.push(`${differ.length} path(s) differ from main ${JSON.stringify(differ.slice(0, 20))}`);
@@ -1673,10 +1681,12 @@ export async function deployAbort(client, { receiptPath, dir } = {}, deps = {}) 
     todo = [...checked.files.filter(file => file.state !== 'before' && (receipt.mode === 'override-make' || !noOriginal(file))),
       ...reverted(receipt, status)];
     const pending = status.persistence?.pendingPaths || [];
-    const originalTree = receipt.mode === 'override-make' ? receipt.makeBefore.workingTree : receipt.makeBefore.tree;
     const originalPending = receipt.mode === 'override-make' ? receipt.makeBefore.tracker.pendingPaths : [];
-    if (!todo.length && status.workingTree === originalTree &&
-        JSON.stringify(pending) === JSON.stringify(originalPending)) break;
+    const unsaved = unsavedEdits(status);
+    const differs = receipt.mode === 'override-make'
+      ? (status.workingTree === receipt.makeBefore.workingTree ? null : `working tree ${status.workingTree} != original tree ${receipt.makeBefore.workingTree}`)
+      : (unsaved.length ? `unsaved paths ${JSON.stringify(unsaved)}` : null);
+    if (!todo.length && !differs && JSON.stringify(pending) === JSON.stringify(originalPending)) break;
     const unrestorable = checked.files.filter(file => noOriginal(file) && status.workingFlat.get(file.path)?.blob !== status.makeFlat.get(file.path)?.blob);
     if (!todo.length && !pending.length && unrestorable.length) {
       const named = unrestorable.map(file => `${file.path} (working sha256 ${status.workingSha256.get(file.path) ?? 'none'}, saved blob ${status.makeFlat.get(file.path)?.blob ?? 'none'})`);
@@ -1688,10 +1698,7 @@ export async function deployAbort(client, { receiptPath, dir } = {}, deps = {}) 
         'Once the lockfile matches the saved version again, run --abort once more to close the receipt.');
     }
     if (!todo.length || round >= ROUNDS) {
-      const mismatch = status.workingTree !== originalTree
-        ? `working tree ${status.workingTree} != ${receipt.mode === 'override-make' ? 'original' : 'saved'} tree ${originalTree}`
-        : `pending paths ${JSON.stringify(pending)}`;
-      stopAbort(null, `Restored ${restored.size} file(s), but Make still differs from its saved version: ${mismatch}. Run --abort again.`);
+      stopAbort(null, `Restored ${restored.size} file(s), but Make still differs from its saved version: ${differs ?? `pending paths ${JSON.stringify(pending)}`}. Run --abort again.`);
     }
   }
   const restoredPaths = [...restored];
