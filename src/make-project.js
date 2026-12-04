@@ -16,6 +16,9 @@ export const PROJECT_EXCLUDES = Object.freeze(['/.npmrc', '/.figma/design-contex
 // stays in the inventory and the tree hashes; make deploy never writes or
 // deletes it.
 export const MAKE_MANAGED = Object.freeze(['/.figma/make/']);
+const makeManagedRules = parseIgnore(MAKE_MANAGED.join('\n'));
+export const isMakeManaged = path => path.split('/').some((_, index, parts) =>
+  isIgnored(makeManagedRules, parts.slice(0, index + 1).join('/'), index < parts.length - 1));
 // Repo-only paths: project vault notes live in the GitHub repo and never in
 // Make (which cannot create a new top-level folder anyway). make deploy and
 // make status leave them out of the comparison, like PROJECT_EXCLUDES.

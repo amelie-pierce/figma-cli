@@ -14,7 +14,7 @@ import { makePersistenceState, makeVersionHistory } from './make-persistence.js'
 import { compareVendor, digest, externalReceipt, sourcePath, vendorManifest, verifyGeneratedManifest } from './make-drift.js';
 import { makeDurablePageAction, requireFirstVersionPending, requireGitMode, requireExactPending, TREE_HIDDEN_ROOT_FILES, UNLISTED_PERSISTED_PATHS } from './make-durable.js';
 import { gitBlobSha, isIgnored, parseIgnore } from './git-tree.js';
-import { lfsMatcher, PROJECT_EXCLUDES, PROJECT_MARKER, treeOf, workingFlat } from './make-project.js';
+import { isMakeManaged, lfsMatcher, PROJECT_EXCLUDES, PROJECT_MARKER, treeOf, workingFlat } from './make-project.js';
 import { notInventoried } from './make-unread.js';
 import { SandboxGit } from './sandbox-git.js';
 import { READ_CONCURRENCY, mapLimit } from './lib/map-limit.js';
@@ -1553,13 +1553,16 @@ export class MakeClient {
   // working tree this check read. Normal saves require no pending paths; with
   // `listed` (deploy), createVersion receives Make's listed paths. An override
   // additionally checks the full working-copy diff against its reviewed plan.
+  // `makeManaged` (make mode and normal deploy saves only) leaves Make's own
+  // .figma/make/ config out of that diff: createVersion carries Make's working
+  // copy of it, and those callers never write it.
   //
   // `plannedContent` (deploy) maps every planned path to the sha256 it must hold
   // (null for a delete). Make's pending list is never the proof of a path's
   // content: before createVersion each one is checked against the working copy
   // read just now, so a path Make does not list (an unchanged-looking config
   // file) still has to equal the plan byte for byte.
-  async saveCheckedVersion(title, expectedPaths, { firstVersion = false, since, listed = false, overrideMake, verifiedContent, landedContent, plannedContent } = {}) {
+  async saveCheckedVersion(title, expectedPaths, { firstVersion = false, since, listed = false, overrideMake, makeManaged = false, verifiedContent, landedContent, plannedContent } = {}) {
     saveRequest(title, expectedPaths);
     if (firstVersion && !/^[a-f0-9]{40}$/.test(since || '')) {
       throw new Error('--first-version requires --since <commit>: the sandbox head make status reported before the writes.');
@@ -1598,7 +1601,8 @@ export class MakeClient {
     // A deploy save (listed or override) compares content, and skips paths the
     // working-copy inventory never reads (a tracked .npmrc).
     const deploySave = listed || !!overrideMake;
-    const unread = deploySave ? notInventoried(before.workingFlat) : () => false;
+    const notRead = deploySave ? notInventoried(before.workingFlat) : () => false;
+    const unread = makeManaged ? path => isMakeManaged(path) || notRead(path) : notRead;
     const changedFiles = requireFirstVersionPending(baseFlat, before.workingFlat, overrideMake?.expectedDiff || expectedPaths,
       { contentOnly: deploySave, skip: unread });
     if (overrideMake && expectedPaths.some(path => !overrideMake.allowedPaths.includes(path))) {

@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { requireGitMode } from './make-durable.js';
-import { differingPaths, forgetLinkedRepo, ghRunner, linkedRepo, parseMarker, PROJECT_MARKER, recordLinkedRepo, repoName } from './make-project.js';
+import { differingPaths, forgetLinkedRepo, ghRunner, isMakeManaged, linkedRepo, parseMarker, PROJECT_MARKER, recordLinkedRepo, repoName } from './make-project.js';
 
 // `make mode team|solo`: the only path that adds or removes the team-mode
 // marker. It skips the team-mode write gate, so it touches exactly the marker,
@@ -49,10 +49,10 @@ export function planModeChange({ action, fileKey, repo, status, vfsMarker, first
   if (since != null && !firstVersion) fail('--since applies only with --first-version.');
   if (since != null && !/^[a-f0-9]{40}$/.test(since)) fail('--since must be a full 40-character commit SHA.');
 
-  // With a baseline, the working copy may differ from the saved tree only in
-  // the marker. Without one, the save checks the difference from `since`.
+  // With a baseline, only the marker and Make-managed config may differ.
+  // Without one, the save checks the difference from `since`.
   const unsaved = firstVersion ? [] : differingPaths(status.makeFlat, status.workingFlat);
-  const others = unsaved.filter(path => path !== PROJECT_MARKER);
+  const others = unsaved.filter(path => path !== PROJECT_MARKER && !isMakeManaged(path));
   if (others.length) fail(`Make has ${others.length} other unsaved path(s) ${JSON.stringify(others)}; save or discard them first.`, 'MAKE_MODE_OTHER_PENDING');
   const markerUnsaved = unsaved.includes(PROJECT_MARKER);
   const marker = parseMarker(sandboxMarker, fileKey);
@@ -182,7 +182,7 @@ export async function runModeChange(client, { action, repo, firstVersion = false
   if (plan.delete) change = await client.deleteDurable(PROJECT_MARKER, { expectedSha256: plan.expectedSha256, firstVersion });
   const title = action === 'team' ? `figma-cli: team mode on (${plan.repo})` : 'figma-cli: team mode off';
   let version;
-  try { version = await client.saveCheckedVersion(title, requireModeTogglePaths(plan.paths), { firstVersion, since: plan.since ?? undefined }); }
+  try { version = await client.saveCheckedVersion(title, requireModeTogglePaths(plan.paths), { firstVersion, since: plan.since ?? undefined, makeManaged: true }); }
   catch (error) {
     if (!error.version) {
       const flags = [...(action === 'solo' ? [CONFIRM_FLAG] : []), ...(firstVersion ? ['--first-version', `--since ${plan.since}`] : [])];

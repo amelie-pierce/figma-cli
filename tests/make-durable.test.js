@@ -953,13 +953,14 @@ test('a checked version refuses listed pending files, other unsaved paths or a m
 });
 
 test('a deploy save (listed) passes exactly Make\'s listed paths and still checks every path as a tree', async () => {
-  const edited = new Map([...markerWorking, ['src/App.tsx', { mode: '100644', blob: '5'.repeat(40) }]]);
+  const edited = new Map([...markerWorking, ['src/App.tsx', { mode: '100644', blob: '5'.repeat(40) }],
+    ['.figma/make/site.json', { mode: '100644', blob: '6'.repeat(40) }]]);
   const pending = state(['src/App.tsx']);
   const { client, calls } = checkedClient({ before: savedStatus({ persistence: pending, workingFlat: edited }),
     drift: [pending, pending, { ...state(), savedVersion: next }] });
   const queue = [savedStatus({ persistence: pending, workingFlat: edited }), { ...afterStatus(), makeFlat: edited, workingFlat: edited }];
   client.projectStatus = async () => (queue.length > 1 ? queue.shift() : queue[0]);
-  const result = await client.saveCheckedVersion('deploy abc1234', ['src/App.tsx', '.figma-cli/project.json'], { listed: true });
+  const result = await client.saveCheckedVersion('deploy abc1234', ['src/App.tsx', '.figma-cli/project.json'], { listed: true, makeManaged: true });
   const [, action] = calls.find(call => call[0] === 'action');
   assert.deepEqual(action.expectedPaths, ['src/App.tsx']);
   assert.deepEqual(result.changedFiles, ['.figma-cli/project.json', 'src/App.tsx']);
@@ -1268,6 +1269,12 @@ test('override save binds sandbox head and exact working-copy diff before create
   await assert.rejects(wrong.client.saveCheckedVersion('Override', pin.allowedPaths,
     { listed: true, overrideMake: { ...pin, expectedDiff: ['src/App.tsx'] } }), /unrelated or missing/);
   assert.equal(wrong.calls.some(call => call[0] === 'action'), false);
+  const managed = checkedClient({ before: { ...before, workingFlat: new Map([...edited,
+    ['.figma/make/site.json', { mode: '100644', blob: '6'.repeat(40) }]]) }, drift: [broken] });
+  managed.client._sandboxGit = client._sandboxGit;
+  await assert.rejects(managed.client.saveCheckedVersion('Override', pin.allowedPaths,
+    { listed: true, overrideMake: pin }), /unrelated or missing.*\.figma\/make\/site\.json/);
+  assert.equal(managed.calls.some(call => call[0] === 'action'), false);
 });
 
 // The working-copy inventory never reads .npmrc, and listing exposes no file
@@ -1718,4 +1725,31 @@ test('settling a checked status accepts an unlisted planned path only at its ver
   const { client } = checkedClient({ before: status, drift: [state(['src/x.ts'])] });
   await assert.rejects(client.settleCheckedStatus(status, { plannedPaths: ['tsconfig.json'],
     verifiedContent: new Map([['tsconfig.json', hash('main')]]) }), { code: 'MAKE_TRACKER_CHANGED' });
+});
+
+
+test('checked save opted into Make-managed config accepts its differences but refuses mixed unrelated edits', async () => {
+  const managed = '.figma/make/site.json';
+  const working = new Map([...markerWorking, [managed, { mode: '100644', blob: '8'.repeat(40) }]]);
+  const good = checkedClient({ before: savedStatus({ workingFlat: working }) });
+  const result = await good.client.saveCheckedVersion('Mode', ['.figma-cli/project.json'], { makeManaged: true });
+  assert.deepEqual(result.changedFiles, ['.figma-cli/project.json']);
+  const other = checkedClient({ before: savedStatus({ workingFlat: new Map([...working, ['src/other.ts', { mode: '100644', blob: '9'.repeat(40) }]]) }) });
+  await assert.rejects(other.client.saveCheckedVersion('Mode', ['.figma-cli/project.json'], { makeManaged: true }),
+    error => error.message.includes('src/other.ts') && !error.message.includes(managed));
+  assert.equal(other.calls.some(call => call[0] === 'action'), false);
+  const strict = checkedClient({ before: savedStatus({ workingFlat: working }) });
+  await assert.rejects(strict.client.saveCheckedVersion('Mode', ['.figma-cli/project.json']), /unrelated or missing.*\.figma\/make\/site\.json/);
+  assert.equal(strict.calls.some(call => call[0] === 'action'), false);
+});
+
+test('save-version --first-version saves an expected Make-managed path and refuses an unexpected one', async () => {
+  const managed = '.figma/make/site.json';
+  const withManaged = new Map([...sinceFlat, [managed, { mode: '100644', blob: '6'.repeat(40) }]]);
+  const { client } = firstVersionClient({ statuses: [beforeStatus({ workingFlat: withManaged }), afterStatus()] });
+  const result = await client.saveFirstVersion('First', [managed], { since });
+  assert.deepEqual(result.changedFiles, [managed]);
+  const unexpected = firstVersionClient({ statuses: [beforeStatus({ workingFlat: new Map([...withManaged, ['src/probe.ts', { mode: '100644', blob: '3'.repeat(40) }]]) })] });
+  await assert.rejects(unexpected.client.saveFirstVersion('First', ['src/probe.ts'], { since }), /unrelated or missing.*\.figma\/make\/site\.json/);
+  assert.equal(unexpected.calls.some(call => call[0] === 'first'), false);
 });
