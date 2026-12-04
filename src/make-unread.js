@@ -10,6 +10,3 @@ const rules = parseIgnore(PROJECT_EXCLUDES.join('\n'));
 export const isUninventoried = path => String(path).split('/')
   .some((_, index, parts) => isIgnored(rules, parts.slice(0, index + 1).join('/'), index < parts.length - 1));
 export const notInventoried = working => path => isUninventoried(path) && !working.has(path);
-// Paths the inventory never reads whose blobs differ between two git trees.
-export const unreadDiffer = (a, b) => [...new Set([...a.keys(), ...b.keys()])]
-  .filter(path => isUninventoried(path) && a.get(path)?.blob !== b.get(path)?.blob);

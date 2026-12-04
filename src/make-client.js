@@ -1642,27 +1642,28 @@ export class MakeClient {
         ...(firstVersion ? { since } : {}), sandboxHead: before.head, changedFiles, workingTree: before.workingTree };
     });
     try {
-      const previousDeadline = this.deadline;
-      const deadline = Math.min(Date.now() + this.timeoutMs, previousDeadline);
+      const deadline = Math.min(Date.now() + this.timeoutMs, this.deadline);
       let after;
-      try {
-        this.deadline = deadline;
-        for (;;) {
-          const pointer = (await this._operation(limit => this._driftState(limit))).state;
-          if (pointer?.mode === 'git' && pointer.hasBaseline && !pointer.isLoading && !pointer.error &&
-              pointer.savedVersion === saved.gitSha) {
-            after = await this.projectStatus();
-            if (after.persistence?.savedVersion === saved.gitSha) {
-              const baseline = savedBaseline(after);
-              if (baseline.ok) break;
-              if (baseline.code !== 'DEPLOY_MAKE_AHEAD' || !savedHead(after).ok) {
-                throw Object.assign(new Error(baseline.reason), { code: baseline.code });
-              }
+      let ahead = null;
+      for (;;) {
+        const pointer = (await this._operation(limit => this._driftState(limit))).state;
+        if (pointer?.mode === 'git' && pointer.hasBaseline && !pointer.isLoading && !pointer.error &&
+            pointer.savedVersion === saved.gitSha) {
+          after = await this.projectStatus();
+          if (after.persistence?.savedVersion === saved.gitSha) {
+            const baseline = savedBaseline(after);
+            if (baseline.ok) break;
+            if (baseline.code !== 'DEPLOY_MAKE_AHEAD' || !savedHead(after).ok) {
+              throw Object.assign(new Error(baseline.reason), { code: baseline.code });
             }
+            ahead = baseline;
           }
-          await this._bounded(() => new Promise(resolve => setTimeout(resolve, 100)), deadline);
         }
-      } finally { this.deadline = previousDeadline; }
+        if (Date.now() >= deadline) {
+          throw ahead ? Object.assign(new Error(ahead.reason), { code: ahead.code }) : new Error('Make operation timed out.');
+        }
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
       if (after.treeSource !== 'saved-version' || after.persistence?.savedVersion !== saved.gitSha) {
         throw new Error('the saved version is not the baseline Make reports');
       }

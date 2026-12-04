@@ -696,7 +696,8 @@ Make regenerated is written again; when Make keeps changing it after three
 rounds, the deploy stops without saving. It then
 saves the version `deploy <sha7>` (a first deploy saves `deploy <sha7> (batch 1)` first, then
 this one; see **Entry files last**) whose saved tree must equal the checked working
-tree (Make may list only planned paths as pending). Resume and the final save
+tree (Make may list only planned paths and saved checkpoint additions at their
+saved content as pending). Resume and the final save
 include planned nested dot files, such as
 `src/vendor/atomic-aui/tokens/generated/.generated`, and saved checkpoint
 additions at such paths when checking that pending list. They still refuse unrelated pending paths. The deploy then checks the

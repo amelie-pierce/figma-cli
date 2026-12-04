@@ -1023,6 +1023,23 @@ test('post-save waits within its deadline for the pending tracker to clear', asy
   assert.equal(result.verification, 'saved-version-clean-baseline; saved-tree-matched');
 });
 
+test('post-save names the unsaved paths Make still lists at its deadline and reads with normal budgets', async () => {
+  const before = savedStatus();
+  const clean = { ...afterStatus(), makeFlat: markerWorking, workingFlat: markerWorking };
+  const edited = { ...clean, persistence: { ...clean.persistence, pendingPaths: ['src/App.tsx'], pendingCount: 1 } };
+  const { client } = checkedClient({ before, after: edited });
+  client.timeoutMs = 300;
+  const deadlines = [];
+  const statuses = [before, edited];
+  client.projectStatus = async () => { deadlines.push(client.deadline); return statuses.length > 1 ? statuses.shift() : statuses[0]; };
+  const error = await client.saveCheckedVersion('Mode', ['.figma-cli/project.json']).catch(cause => cause);
+  assert.equal(error.code, 'DEPLOY_MAKE_AHEAD');
+  assert.match(error.message, /was created .*1 unsaved change\(s\) \["src\/App\.tsx"\]/);
+  assert.equal(error.version.gitSha, next);
+  assert.ok(deadlines.length > 2);
+  assert.ok(deadlines.every(value => value === Infinity));
+});
+
 test('a created checkpoint save without metadata fails closed with its version and code', async () => {
   const { client } = checkedClient({ before: savedStatus(), after: { ...afterStatus(), head } });
   const error = await client.saveCheckedVersion('Mode', ['.figma-cli/project.json']).catch(cause => cause);
