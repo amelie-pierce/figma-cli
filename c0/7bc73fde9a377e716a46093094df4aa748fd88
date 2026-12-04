@@ -1,0 +1,24 @@
+CHANGELOG.md
+  h_eb882fdf9e0ce8 7
+README.md
+  h_eb882fdf9e0ce8 381-384
+REFERENCE.md
+  h_eb882fdf9e0ce8 391-392,402-403,568-570,578-581
+_vaults/figma-cli/wiki/make/deploy.md
+  h_eb882fdf9e0ce8 12
+_vaults/figma-cli/wiki/make/mode.md
+  h_eb882fdf9e0ce8 22,29
+src/make-client.js
+  h_eb882fdf9e0ce8 1556-1558
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "c07bc73fde9a377e716a46093094df4aa748fd88",
+  "prompts": {},
+  "humans": {
+    "h_eb882fdf9e0ce8": {
+      "author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    }
+  }
+}
