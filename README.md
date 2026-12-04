@@ -387,11 +387,11 @@ its working copy. See
 When Make's saved-version tracker is out of step, an admin can use a reviewed
 `--override-make` plan to deploy current `main` against the files Make serves.
 This mode requires a digest confirmation to apply and a fresh-reload `--verify`
-before the deploy tag is pushed. When that verify records `saved-drift` with
-only planned added files pending, running `--verify` again can re-save them
-once, under the guards the override contract lists; an uncertain re-save is
-never saved again, and later verifies only recheck Make. Every verification
-also checks the sandbox head against the saved pointer. See the
+before the deploy tag is pushed. Make checkpoints created since early December
+2026 can leave saved additions listed as pending and keep sandbox HEAD at the
+checkpoint's `sourceCommit`; verification checks the saved blob content and
+checkpoint metadata before accepting that state. A missing or changed baseline
+still stops the deploy. Verification does not re-save pending additions. See the
 [override contract](REFERENCE.md#deploying-main-to-make-make-deploy).
 
 `make export-delta` writes an explicit saved-version Make delta for workspace

@@ -24,7 +24,7 @@ So "5-10 s per file" is a folder-count and tree-shape cost, not a file-size cost
 
 ## The batched write (Updated 2026-11-25)
 
-`MakeClient.writeDurableBatch(items, { baseFolders, backupDir })` (`src/make-client.js:1300`; items validated by `batchPlan`, `src/make-client.js:33`) writes up to 25 files and 8 MiB of content (`src/make-batch.js:5`, `src/make-batch.js:6`) in one operation: ordered `{ path, content }` writes and `{ path, delete: true }` deletes, each with its own `expectedSha256`. Per batch it pays the fixed costs once:
+`MakeClient.writeDurableBatch(items, { baseFolders, backupDir })` (`src/make-client.js:1300`; items validated by `batchPlan`, `src/make-client.js:34`) writes up to 25 files and 8 MiB of content (`src/make-batch.js:5`, `src/make-batch.js:6`) in one operation: ordered `{ path, content }` writes and `{ path, delete: true }` deletes, each with its own `expectedSha256`. Per batch it pays the fixed costs once:
 
 1. Every file's sha256 precondition against the client VFS (a changed file refuses the whole batch before anything is written).
 2. One tree scan before (`_agreeBatch(..., 'before')`, `src/make-client.js:1212`): the ancestor proof for each new or deleted file (`_requireTreeAncestor`, `src/make-client.js:821`, shared with `_requireListableAncestor`, `src/make-client.js:811`), the sandbox pre-read of every existing file and the absence check of every new one overlapping through `mapLimit` (`_batchReads`, `src/make-client.js:1176`), VFS and sandbox must equal.

@@ -15,8 +15,9 @@ import { compareVendor, digest, externalReceipt, sourcePath, vendorManifest, ver
 import { makeDurablePageAction, requireFirstVersionPending, requireGitMode, requireExactPending, TREE_HIDDEN_ROOT_FILES, UNLISTED_PERSISTED_PATHS } from './make-durable.js';
 import { gitBlobSha, isIgnored, parseIgnore } from './git-tree.js';
 import { isMakeManaged, lfsMatcher, PROJECT_EXCLUDES, PROJECT_MARKER, treeOf, workingFlat } from './make-project.js';
-import { notInventoried, unreadDiffer } from './make-unread.js';
+import { notInventoried } from './make-unread.js';
 import { SandboxGit } from './sandbox-git.js';
+import { savedBaseline, savedCheckpointAdds, savedHead } from './make-checkpoint.js';
 import { READ_CONCURRENCY, mapLimit } from './lib/map-limit.js';
 import { MAX_BATCH_BYTES, MAX_BATCH_FILES, batchBarred } from './make-batch.js';
 
@@ -115,14 +116,15 @@ function contentVerifiedListed(status, landedContent) {
 }
 
 function listedPendingOf(status, overrideMake, plannedPaths = []) {
-  const planned = new Set(plannedPaths);
-  // A planned dot file below visible folders may be pending; paths inside dot
-  // folders and root dot files remain excluded because Make may omit them.
+  const savedAdds = savedCheckpointAdds(status);
+  const planned = new Set([...plannedPaths, ...savedAdds]);
+  // A planned or saved checkpoint dot file below visible folders may be pending;
+  // paths inside dot folders and root dot files remain excluded because Make may omit them.
   const listed = path => !treeHidden(path) || (planned.has(path) && path.includes('/') &&
     path.split('/').slice(0, -1).every(part => !part.startsWith('.')));
   if (status.treeSource === 'saved-version') {
-    return [...new Set([...status.makeFlat.keys(), ...status.workingFlat.keys()])]
-      .filter(path => listed(path) && status.makeFlat.get(path)?.blob !== status.workingFlat.get(path)?.blob);
+    return [...new Set([...status.makeFlat.keys(), ...status.workingFlat.keys(), ...savedAdds])]
+      .filter(path => listed(path) && (status.makeFlat.get(path)?.blob !== status.workingFlat.get(path)?.blob || savedAdds.has(path)));
   }
   if (!overrideMake?.savedFiles || !status.persistence.hasBaseline) return null;
   const saved = new Map(overrideMake.savedFiles.map(item => [item.path, item]));
@@ -1536,7 +1538,8 @@ export class MakeClient {
   }
 
   // The first version of a git-mode file that has never been saved. Make lists
-  // no pending files without a baseline, and its sandbox commits every write,
+  // no pending files without a baseline. Earlier Make sandboxes committed writes;
+  // checkpoint sandboxes observed in December 2026 keep HEAD at sourceCommit,
   // so the expected set is checked against the working copy's difference from
   // `since`, a sandbox commit the caller read before writing. The saved tree
   // must equal the working tree that check read.
@@ -1550,41 +1553,24 @@ export class MakeClient {
   // 2026-10-14). The expected set must equal the working copy's difference
   // from the base: the saved version's tree, the first-version `since` commit,
   // or the pinned sandbox head for an override. The saved tree must equal the
-  // working tree this check read. Normal saves require no pending paths; with
-  // `listed` (deploy), createVersion receives Make's listed paths. An override
+  // working tree this check read. Normal saves allow only verified checkpoint
+  // additions pending; with `listed` (deploy), createVersion gets Make's list. An override
   // additionally checks the full working-copy diff against its reviewed plan.
   // `makeManaged` (make mode and normal deploy saves only) leaves Make's own
   // .figma/make/ config out of that diff: createVersion carries Make's working
   // copy of it, and those callers never write it.
-  // A `resavePin` (deploy verify's guarded re-save) instead requires the pinned
-  // saved pointer, saved tree and sandbox head, working content equal to that
-  // tree (uninventoried paths: head equal to it), and Make's pending list to be
-  // exactly the expected paths, each at its planned hash.
-  //
   // `plannedContent` (deploy) maps every planned path to the sha256 it must hold
   // (null for a delete). Make's pending list is never the proof of a path's
   // content: before createVersion each one is checked against the working copy
   // read just now, so a path Make does not list (an unchanged-looking config
   // file) still has to equal the plan byte for byte.
-  async saveCheckedVersion(title, expectedPaths, { firstVersion = false, since, listed = false, overrideMake, makeManaged = false, verifiedContent, landedContent, plannedContent, resavePin } = {}) {
+  async saveCheckedVersion(title, expectedPaths, { firstVersion = false, since, listed = false, overrideMake, makeManaged = false, verifiedContent, landedContent, plannedContent } = {}) {
     saveRequest(title, expectedPaths);
     if (firstVersion && !/^[a-f0-9]{40}$/.test(since || '')) {
       throw new Error('--first-version requires --since <commit>: the sandbox head make status reported before the writes.');
     }
     let before = await this.projectStatus();
-    if (listed && !resavePin) before = await this.settleCheckedStatus(before, { overrideMake, plannedPaths: expectedPaths, verifiedContent, landedContent });
-    if (resavePin) {
-      const state = before.persistence;
-      const paths = [...(state?.pendingPaths || [])].sort();
-      if (!listed || firstVersion || overrideMake || !(plannedContent instanceof Map) || !expectedPaths.length ||
-          before.treeSource !== 'saved-version' || state?.savedVersion !== resavePin.savedVersion ||
-          before.head !== resavePin.head || before.makeTree !== resavePin.tree ||
-          !(before.headFlat instanceof Map) || unreadDiffer(before.headFlat, before.makeFlat).length ||
-          state.pendingCount !== paths.length || JSON.stringify(paths) !== JSON.stringify([...expectedPaths].sort()) ||
-          expectedPaths.some(path => !/^[a-f0-9]{64}$/.test(plannedContent.get(path) || '') || before.workingSha256?.get(path) !== plannedContent.get(path))) {
-        throw new Error('Make state changed before the guarded re-save.');
-      }
-    }
+    if (listed) before = await this.settleCheckedStatus(before, { overrideMake, plannedPaths: expectedPaths, verifiedContent, landedContent });
     if (plannedContent) await this._requirePlannedContent(before, plannedContent);
     const state = requireGitMode(before.persistence, { firstVersion, overrideMake });
     if (overrideMake) await this._operation(async deadline => {
@@ -1598,7 +1584,9 @@ export class MakeClient {
     if (firstVersion && before.treeSource !== 'sandbox-head') throw new Error('Make sandbox HEAD was not the comparison base; first version refused.');
     if (!firstVersion && !overrideMake) {
       if (before.treeSource !== 'saved-version') throw new Error('Make saved version was not the comparison base; version refused.');
-      const others = listed ? state.pendingPaths.filter(path => !expectedPaths.includes(path)) : state.pendingPaths;
+      const savedAdds = savedCheckpointAdds(before);
+      const others = (listed ? state.pendingPaths.filter(path => !expectedPaths.includes(path)) : state.pendingPaths)
+        .filter(path => !savedAdds.has(path));
       if (others.length) {
         throw new Error(`Make lists other pending changes; expected ${listed ? 'only the expected paths' : 'none'}, found ${JSON.stringify(others)}.`);
       }
@@ -1619,7 +1607,7 @@ export class MakeClient {
     const deploySave = listed || !!overrideMake;
     const notRead = deploySave ? notInventoried(before.workingFlat) : () => false;
     const unread = makeManaged ? path => isMakeManaged(path) || notRead(path) : notRead;
-    const changedFiles = requireFirstVersionPending(baseFlat, before.workingFlat, overrideMake?.expectedDiff || (resavePin ? [] : expectedPaths),
+    const changedFiles = requireFirstVersionPending(baseFlat, before.workingFlat, overrideMake?.expectedDiff || expectedPaths,
       { contentOnly: deploySave, skip: unread });
     if (overrideMake && expectedPaths.some(path => !overrideMake.allowedPaths.includes(path))) {
       throw new Error('Override save paths differ from the reviewed receipt.');
@@ -1654,15 +1642,28 @@ export class MakeClient {
         ...(firstVersion ? { since } : {}), sandboxHead: before.head, changedFiles, workingTree: before.workingTree };
     });
     try {
-      await this._operation(async deadline => {
-        for (;;) {
-          const after = (await this._driftState(deadline)).state;
-          if (after?.mode === 'git' && after.hasBaseline && !after.isLoading && !after.error &&
-              after.savedVersion === saved.gitSha && after.pendingCount === 0) return;
-          await this._bounded(() => new Promise(resolve => setTimeout(resolve, 100)), deadline);
+      const deadline = Math.min(Date.now() + this.timeoutMs, this.deadline);
+      let after;
+      let ahead = null;
+      for (;;) {
+        const pointer = (await this._operation(limit => this._driftState(limit))).state;
+        if (pointer?.mode === 'git' && pointer.hasBaseline && !pointer.isLoading && !pointer.error &&
+            pointer.savedVersion === saved.gitSha) {
+          after = await this.projectStatus();
+          if (after.persistence?.savedVersion === saved.gitSha) {
+            const baseline = savedBaseline(after);
+            if (baseline.ok) break;
+            if (baseline.code !== 'DEPLOY_MAKE_AHEAD' || !savedHead(after).ok) {
+              throw Object.assign(new Error(baseline.reason), { code: baseline.code });
+            }
+            ahead = baseline;
+          }
         }
-      });
-      const after = await this.projectStatus();
+        if (Date.now() >= deadline) {
+          throw ahead ? Object.assign(new Error(ahead.reason), { code: ahead.code }) : new Error('Make operation timed out.');
+        }
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
       if (after.treeSource !== 'saved-version' || after.persistence?.savedVersion !== saved.gitSha) {
         throw new Error('the saved version is not the baseline Make reports');
       }
@@ -1676,10 +1677,11 @@ export class MakeClient {
       if (differs) throw new Error(`saved tree ${after.makeTree} differs from the checked working tree ${before.workingTree}`);
       const modeOnly = listed ? [...after.makeFlat].filter(([path, entry]) => before.workingFlat.get(path)?.mode !== entry.mode).map(([path]) => path).sort() : [];
       return { ...saved, tree: after.makeTree, ...(modeOnly.length ? { modeOnly } : {}),
-        verification: `${firstVersion ? 'first-version' : 'saved-version'}-clean-baseline; saved-${listed || overrideMake ? 'content' : 'tree'}-matched` };
+        verification: `${firstVersion ? 'first-version' : 'saved-version'}-clean-baseline; saved-${deploySave ? 'content' : 'tree'}-matched` };
     } catch (cause) {
       const error = new Error(`Make version ${saved.versionNumber} (${saved.gitSha}) was created but its baseline or tree was not verified: ${cause.message}. Do not retry the save.`);
       error.version = saved;
+      if (cause.code) error.code = cause.code;
       throw error;
     }
   }
@@ -1990,6 +1992,7 @@ export class MakeClient {
       try {
         const reader = this._sandboxGit(bridge);
         const head = await reader.head();
+        const headRef = await reader.headRef();
         const savedPointer = /^[a-f0-9]{40}$/.test(state?.savedVersion || '') ? state.savedVersion : null;
         const saved = state?.hasBaseline ? savedPointer : null;
         let savedPointerTree = null;
@@ -2022,8 +2025,9 @@ export class MakeClient {
         const after = (await this._driftState(deadline)).state;
         if (JSON.stringify(after) !== JSON.stringify(state)) throw inventoryChanged('Make state changed while reading its git objects.', state, after);
         const headFlat = savedTree && saved !== head ? await reader.flatten(await reader.commitTree(head)) : flat;
-        return { state, history, head, tree, flat, headFlat, treeSource: savedTree ? 'saved-version' : 'sandbox-head',
-          savedMissing, exclude, savedSha256, savedBlobs };
+        const checkpoint = savedTree ? await reader.checkpoint(saved) : null;
+        return { state, history, head, headRef, checkpoint, tree, flat, headFlat,
+          treeSource: savedTree ? 'saved-version' : 'sandbox-head', savedMissing, exclude, savedSha256, savedBlobs };
       } finally { await bridge.dispose(); }
     });
     const scan = await this.inventoryProject({ includeBytes: path => path === PROJECT_MARKER || path === '.gitattributes', classifyText,
@@ -2032,7 +2036,9 @@ export class MakeClient {
     const isLfs = lfsMatcher(scan.contents.get('.gitattributes')?.toString('utf8'));
     const working = workingFlat(scan.inventory, git.flat);
     const lfsPaths = [...new Set([...scan.inventory.keys(), ...git.flat.keys()])].filter(isLfs).sort();
-    return { persistence: scan.state, history: git.history, head: git.head, makeTree: git.tree, treeSource: git.treeSource,
+    return { persistence: scan.state, history: git.history, head: git.head, headRef: git.headRef,
+      checkpoint: git.checkpoint,
+      makeTree: git.tree, treeSource: git.treeSource,
       savedMissing: git.savedMissing,
       makeFlat: git.flat, headFlat: git.headFlat, workingFlat: working, workingTree: treeOf(working), fileCount: scan.inventory.size,
       workingSha256: new Map([...scan.inventory].map(([path, file]) => [path, file.sha256])),
