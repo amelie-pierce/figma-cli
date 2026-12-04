@@ -1,0 +1,39 @@
+README.md
+  s_d57778cd421df2::t_a5caeb23341540 387-392
+_vaults/figma-cli/wiki/make/deploy.md
+  s_95db985bc6d006::t_7a7300616cb605 43,61,80,90,95,110,140,148,197-198,205,207
+_vaults/figma-cli/wiki/make/tracker-latency.md
+  s_0a9145744036ce::t_8e4373577b85fd 104
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4f84ac1fff2fc77d570d55e56aebf07ab67c3589",
+  "prompts": {},
+  "sessions": {
+    "s_0a9145744036ce": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23e8b-c37e-7bd0-8ba1-2241b9bcec90",
+        "model": "unknown"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    },
+    "s_95db985bc6d006": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23e8b-8258-7d50-a55e-ea7d1a67f6f8",
+        "model": "unknown"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    },
+    "s_d57778cd421df2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "88eec169-4f9f-42ec-8b50-57ef2aae68d9",
+        "model": "unknown"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    }
+  }
+}
