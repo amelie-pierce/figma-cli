@@ -1,0 +1,102 @@
+tests/make-checkpoint.test.js
+  s_273d4888efdc19::t_aeb88c7dd3cb8d 44-49
+  s_273d4888efdc19::t_9785f37ef82374 1-43,50-60,67,69-80
+  s_273d4888efdc19::t_bd5c9630880f63 68
+  s_273d4888efdc19::t_406afb2848ff34 61-66
+src/make-deploy.js
+  s_273d4888efdc19::t_73854967d64d9d 855,863
+  s_273d4888efdc19::t_cf3243685555a4 1725
+  s_273d4888efdc19::t_4a2e79095c5206 1687
+  s_273d4888efdc19::t_d84a08bb66f02a 37,450-451,1347-1348
+  s_273d4888efdc19::t_23ab458efd88f2 1804-1805
+  s_273d4888efdc19::t_5e9c8a166fea71 1828
+  s_273d4888efdc19::t_786cfca2c2ac80 9,862
+  s_273d4888efdc19::t_2decb69b58ada5 1692
+  s_273d4888efdc19::t_bcd5f066e4eabb 1826,1840
+src/make-mode.js
+  s_273d4888efdc19::t_960670fc6650c3 193-195
+  s_273d4888efdc19::t_5f79d11368aa7a 187-192,196-198
+tests/make-durable.test.js
+  s_273d4888efdc19::t_72351b44987644 1343-1362,1364-1365
+  s_273d4888efdc19::t_b3ce4e8638c9c0 946-952
+  s_273d4888efdc19::t_5d3ad8ec5afbcf 8,1363
+  s_273d4888efdc19::t_a5cd270c55d43c 1329-1330,1377-1378
+  s_273d4888efdc19::t_002801503395fa 926-927,1767-1768
+src/sandbox-git.js
+  s_273d4888efdc19::t_a5d97726f936a9 15-28,184-192
+  s_2b5eee884534d4::t_be3cff1ea7613f 193
+tests/make-deploy.test.js
+  s_273d4888efdc19::t_b5cfff9a29658b 179-183
+  s_273d4888efdc19::t_2792f6abc0a0f2 2260,2275
+  s_273d4888efdc19::t_6d93b19eeac9ef 152-154,339-340,354-358,368-370
+  s_273d4888efdc19::t_15c281274b2d9a 3513
+  s_273d4888efdc19::t_7af80a15df078c 3599-3616
+  s_273d4888efdc19::t_00ac3d2e555475 3560,3575
+  s_273d4888efdc19::t_67f12c2f23d473 10
+  s_273d4888efdc19::t_095c01868f8f6f 3561-3573,3576-3597
+_vaults/figma-cli/wiki/make/persistence.md
+  s_273d4888efdc19::t_ff563935d80f63 10
+  s_273d4888efdc19::t_b1d274eed3fe32 54
+  s_273d4888efdc19::t_6a1ad9d75f222b 9
+src/make-client.js
+  s_273d4888efdc19::t_8f080f2e5da3d5 2036
+  s_273d4888efdc19::t_85ada74d539749 1665,1673
+  s_273d4888efdc19::t_55e61dc7b1001f 2037
+  s_273d4888efdc19::t_6902f606b5b7b9 125-127
+  s_273d4888efdc19::t_ffce553d90f242 2000,2033-2035,2038-2046,2055-2057
+  s_273d4888efdc19::t_830774afff9a70 1674,1689
+  s_273d4888efdc19::t_e9d60d6e42034d 20
+  s_273d4888efdc19::t_3c71e24cc4cff5 1603-1605
+  s_273d4888efdc19::t_6863f84f0166a9 1627,1679,1685
+tests/fixtures/make-checkpoint-states.json
+  s_273d4888efdc19::t_816c9be24253aa 1-54
+README.md
+  s_273d4888efdc19::t_a2c829d42b6fff 390-394
+tests/make-inventory-overlap.test.js
+  s_273d4888efdc19::t_1615dfc8c7009f 102-103
+tests/make-mode.test.js
+  s_273d4888efdc19::t_c4bd822e6c4f68 239-252
+_vaults/figma-cli/wiki/make/index.md
+  s_273d4888efdc19::t_bee5c9d9580047 20
+  s_273d4888efdc19::t_cf3243685555a4 19
+_vaults/figma-cli/wiki/make/deploy.md
+  s_273d4888efdc19::t_a0556bcd8ab283 28,104,207
+  s_273d4888efdc19::t_c76cc2b2c3e8df 171
+  s_273d4888efdc19::t_33c26c17c22985 182-183,185,205
+src/make-checkpoint.js
+  s_273d4888efdc19::t_cf3243685555a4 8-10
+  s_273d4888efdc19::t_3ec0c275e5a076 13-24,33-35
+  s_273d4888efdc19::t_851672eb274a0d 28-29
+  s_273d4888efdc19::t_0cc1f5cf384bfd 41
+  s_273d4888efdc19::t_206fe945255d58 3-7,11-12,40,42
+  s_273d4888efdc19::t_1e9bcb303a428a 1-2,25-27,30-32,36-39,43-46
+REFERENCE.md
+  s_273d4888efdc19::t_7eab8a0d7d3b6f 390,392-393,403-404
+  s_273d4888efdc19::t_2bf320b2149821 723,725,775
+  s_273d4888efdc19::t_cb6deb389161d9 571-579,727,730,735
+  s_273d4888efdc19::t_208b3fc4b0bdfa 772-773
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "eda088aa2541ffa432cba7bf8a65e42981e73ccd",
+  "prompts": {},
+  "sessions": {
+    "s_273d4888efdc19": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fd5-0c4b-73d3-b74e-5da177e7eb91",
+        "model": "gpt-6-sol"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    },
+    "s_2b5eee884534d4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23ee9-2507-7b03-9441-66059749cf13",
+        "model": "gpt-6-sol"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    }
+  }
+}
