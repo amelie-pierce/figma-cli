@@ -1619,7 +1619,7 @@ export class MakeClient {
     if (overrideMake && expectedPaths.some(path => !overrideMake.allowedPaths.includes(path))) {
       throw new Error('Override save paths differ from the reviewed receipt.');
     }
-    const version = await this._operation(async deadline => {
+    const saved = await this._operation(async deadline => {
       const ui = await this._ensureCode(deadline);
       if (ui.busy || ui.offline || ui.readOnly === true) throw new Error('Make editor is busy, offline or read-only.');
       const now = requireGitMode((await this._driftState(deadline)).state, { firstVersion, overrideMake });
@@ -1644,22 +1644,21 @@ export class MakeClient {
       if (created?.refused) throw new Error(created.refused);
       if (typeof created?.id !== 'string' || !created.id || !Number.isSafeInteger(created.versionNumber) ||
           !/^[a-f0-9]{40}$/.test(created.gitSha || '')) throw uncertainSave('Make version response is incomplete; inspect versions before retrying.');
-      return created;
+      return { fileKey: this.fileKey, title, ...(firstVersion ? { firstVersion: true } : {}), versionId: created.id,
+        versionNumber: created.versionNumber, gitSha: created.gitSha, previousGitSha: firstVersion ? null : state.savedVersion,
+        ...(firstVersion ? { since } : {}), sandboxHead: before.head, changedFiles, workingTree: before.workingTree };
     });
-    const saved = { fileKey: this.fileKey, title, ...(firstVersion ? { firstVersion: true } : {}), versionId: version.id,
-      versionNumber: version.versionNumber, gitSha: version.gitSha, previousGitSha: firstVersion ? null : state.savedVersion,
-      ...(firstVersion ? { since } : {}), sandboxHead: before.head, changedFiles, workingTree: before.workingTree };
     try {
       await this._operation(async deadline => {
         for (;;) {
           const after = (await this._driftState(deadline)).state;
           if (after?.mode === 'git' && after.hasBaseline && !after.isLoading && !after.error &&
-              after.savedVersion === version.gitSha && after.pendingCount === 0) return;
+              after.savedVersion === saved.gitSha && after.pendingCount === 0) return;
           await this._bounded(() => new Promise(resolve => setTimeout(resolve, 100)), deadline);
         }
       });
       const after = await this.projectStatus();
-      if (after.treeSource !== 'saved-version' || after.persistence?.savedVersion !== version.gitSha) {
+      if (after.treeSource !== 'saved-version' || after.persistence?.savedVersion !== saved.gitSha) {
         throw new Error('the saved version is not the baseline Make reports');
       }
       // A deploy compares content: listing exposes no file mode, so a file
@@ -1674,7 +1673,7 @@ export class MakeClient {
       return { ...saved, tree: after.makeTree, ...(modeOnly.length ? { modeOnly } : {}),
         verification: `${firstVersion ? 'first-version' : 'saved-version'}-clean-baseline; saved-${listed || overrideMake ? 'content' : 'tree'}-matched` };
     } catch (cause) {
-      const error = new Error(`Make version ${version.versionNumber} (${version.gitSha}) was created but its baseline or tree was not verified: ${cause.message}. Do not retry the save.`);
+      const error = new Error(`Make version ${saved.versionNumber} (${saved.gitSha}) was created but its baseline or tree was not verified: ${cause.message}. Do not retry the save.`);
       error.version = saved;
       throw error;
     }

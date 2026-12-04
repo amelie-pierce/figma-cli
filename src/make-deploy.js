@@ -1875,7 +1875,7 @@ export async function deployVerify(client, { dir, receiptPath } = {}, deps = {})
   }
   if (problems.length) {
     const saved = state?.savedVersion === receipt.makeAfter.versionGitSha;
-    if (saved && receipt.stage !== 'saved-drift') receipt.makeAfter.tree = status.makeTree;
+    if (saved && status.treeSource === 'saved-version') receipt.makeAfter.tree = status.makeTree;
     const resave = saved && resavePaths(status, { ...receipt, stage: 'saved-drift' }, mainFlat);
     stop(receipt, null, 'saved-drift', `Verification after a fresh reload failed: ${problems.join('; ')}.` +
       (saved ? ` The next dry run plans from this version${resave ? `; running --verify again performs the guarded re-save of the ${resave.length} pending added file(s)` : ''}.`

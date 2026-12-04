@@ -2216,6 +2216,29 @@ describe('make deploy recovery', () => {
     await refuses(deployPlan(s.make, s.opts, s.deps), 'DEPLOY_MAKE_AHEAD', /make rescue/);
   });
 
+  it('verify does not push a pending tag while the sandbox head is behind the saved pointer', async t => {
+    const s = setup(t);
+    landChange(s);
+    const plan = await deployPlan(s.make, s.opts, s.deps);
+    let pushFails = true;
+    const run = (command, args, options) => {
+      if (pushFails && command === 'git' && args[0] === 'push') { pushFails = false; return { status: 1, stdout: '', stderr: 'network down' }; }
+      return s.deps.run(command, args, options);
+    };
+    let receiptPath;
+    await assert.rejects(deployApply(s.make, { ...s.opts, planPath: plan.planPath }, { ...s.deps, run }), error => {
+      receiptPath = error.receiptPath;
+      return error.code === 'DEPLOY_TAG_FAILED';
+    });
+    const deployed = s.make.savedVersion;
+    s.make.working.set('src/main.tsx', Buffer.from('a designer edit\n'));
+    s.make.commitVersion();
+    s.make.head = deployed;
+    await refuses(deployVerify(s.make, { ...s.opts, receiptPath }, s.deps), 'DEPLOY_VERIFY_FAILED', /head is not its saved pointer/);
+    assert.equal(readReceipt(receiptPath).stage, 'saved-drift');
+    assert.deepEqual(s.p.tags(), []);
+  });
+
   it('treats its own tag as pushed when the push reported failure after GitHub took it', async t => {
     const s = setup(t);
     landChange(s);
@@ -3638,6 +3661,28 @@ describe('guarded verify re-save', () => {
     const adopted = receipt();
     assert.deepEqual([adopted.resave.state, adopted.makeAfter.versionGitSha], ['confirmed', landed]);
     assert.equal(saves, 1);
+    assert.deepEqual(s.p.tags(), ['make-deploy/0']);
+  });
+
+  it('records the deploy tree only from the saved version, so a tracker that recovers later can still re-save', async t => {
+    const s = setup(t);
+    landChange(s, { 'src/added.ts': 'added\n' });
+    const behindHead = s.make.savedVersion, behindContent = new Map(s.make.saved);
+    s.make.hooks.save = 'tracker-not-recovered';
+    const plan = await deployPlan(s.make, { ...s.opts, overrideMake: true }, s.deps);
+    const error = await deployApply(s.make, { ...s.opts, planPath: plan.planPath, confirmOverride: plan.digest.slice(0, 12) }, s.deps).catch(cause => cause);
+    assert.equal(error.code, 'DEPLOY_SAVE_UNCERTAIN');
+    const verify = () => deployVerify(s.make, { ...s.opts, receiptPath: error.receiptPath }, s.deps);
+    s.make.head = behindHead;
+    s.make.sandbox = behindContent;
+    await refuses(verify(), 'DEPLOY_VERIFY_FAILED');
+    assert.notEqual(readReceipt(error.receiptPath).makeAfter.tree, s.make.tree(behindContent));
+    s.make.hasBaseline = true;
+    s.make.trackerError = false;
+    s.make.pending = () => ['src/added.ts'];
+    await refuses(verify(), 'DEPLOY_VERIFY_FAILED', /running --verify again performs the guarded re-save of the 1 pending added file/);
+    s.make.saveCheckedVersion = async () => { const version = s.make.commitVersion(); s.make.pending = () => []; return version; };
+    assert.equal((await verify()).stage, 'deployed');
     assert.deepEqual(s.p.tags(), ['make-deploy/0']);
   });
 

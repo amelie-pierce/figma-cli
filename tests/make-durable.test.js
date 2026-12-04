@@ -1789,3 +1789,17 @@ test('guarded re-save uses the exact pending additions even though the saved con
   assert.equal(result.tree, tree);
   assert.deepEqual(calls.filter(call => call[0] === 'first'), [['first', undefined, [path]]]);
 });
+
+test('a checked save reports the created version when focus-emulation cleanup fails after createVersion', async () => {
+  const { client, calls } = checkedClient({ before: savedStatus() });
+  let disables = 0;
+  client.transport = { close() {}, evaluate: async () => true, send: async (method, params) => {
+    if (method === 'Emulation.setFocusEmulationEnabled' && params.enabled === false && disables++ === 0) throw new Error('renderer gone');
+    return {};
+  } };
+  client._operation = MakeClient.prototype._operation;
+  const error = await client.saveCheckedVersion('Mode', ['.figma-cli/project.json']).catch(cause => cause);
+  assert.equal(calls.filter(call => call[0] === 'action').length, 1);
+  assert.match(error.message, /focus emulation could not be disabled/);
+  assert.deepEqual([error.version?.versionId, error.version?.versionNumber, error.version?.gitSha], ['version-id', 9, next]);
+});
