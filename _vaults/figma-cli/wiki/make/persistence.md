@@ -6,7 +6,7 @@ date: 2026-10-14
 
 # Make persistence and durable git writes
 
-Updated 2026-12-04: saved versions observed since 2026-12-02 are server-side checkpoint commits. Their sandbox HEAD may remain at checkpoint `sourceCommit` and saved additions may remain listed as pending; the older live examples below describe the plain-commit model at their recorded dates. The current deploy baseline rule is in [deploy.md](deploy.md) (`src/make-checkpoint.js:3`, `src/make-client.js:2032`).
+Updated 2026-12-04: saved versions observed since 2026-12-02 are server-side checkpoint commits. Their sandbox HEAD may remain at checkpoint `sourceCommit` and saved additions may remain listed as pending; the older live examples below describe the plain-commit model at their recorded dates. The current deploy baseline rule is in [deploy.md](deploy.md) (`src/make-checkpoint.js:3`, `src/make-client.js:2027`).
 
 Updated 2026-10-13: git-mode client-VFS writes and version creation are implemented and proven in the scratch Make file. Snapshot mode remains separate.
 Updated 2026-10-14: preview-only files (Markdown) and Make's unlisted root files; see the two sections below.

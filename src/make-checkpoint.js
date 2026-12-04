@@ -15,7 +15,8 @@ export function savedHead(status) {
   if (status?.head === status?.persistence?.savedVersion) return { ok: true, checkpoint: false };
   const checkpoint = status?.checkpoint;
   if (!checkpoint || checkpoint.error) {
-    return { ok: false, code: 'DEPLOY_CHECKPOINT_METADATA', reason: `Make saved checkpoint metadata is ${checkpoint?.error ?? 'missing'}` };
+    return { ok: false, code: 'DEPLOY_CHECKPOINT_METADATA',
+      reason: `Make sandbox head ${status?.head ?? 'unknown'} is not its saved pointer ${status?.persistence?.savedVersion ?? 'unknown'} and its checkpoint metadata is ${checkpoint?.error ?? 'missing'}` };
   }
   if (status.headRef !== 'ref: refs/heads/main' || status.head !== checkpoint.sourceCommit || checkpoint.activeRef !== 'refs/heads/main') {
     return { ok: false, code: 'DEPLOY_MAKE_STATE', reason: 'Make sandbox head is not the saved checkpoint sourceCommit on main' };
@@ -33,9 +34,8 @@ export function savedBaseline(status) {
   if (status.treeSource !== 'saved-version') return { ok: false, code: 'DEPLOY_MAKE_STATE', reason: 'Make saved tree is unavailable' };
   const head = savedHead(status);
   if (!head.ok) {
-    const pending = state.pendingPaths.filter(path => !savedCheckpointAdds(status).has(path));
-    return pending.length
-      ? { ok: false, code: 'DEPLOY_MAKE_AHEAD', reason: `Make lists ${pending.length} unsaved change(s) ${JSON.stringify(pending)}; ${head.reason}` }
+    return state.pendingPaths.length
+      ? { ok: false, code: 'DEPLOY_MAKE_AHEAD', reason: `Make lists ${state.pendingPaths.length} unsaved change(s) ${JSON.stringify(state.pendingPaths)}; ${head.reason}` }
       : head;
   }
   if (!head.checkpoint) {

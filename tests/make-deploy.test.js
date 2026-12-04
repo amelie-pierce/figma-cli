@@ -363,7 +363,7 @@ class FakeMake {
     (this.saveOptions ??= []).push({ listed, overrideMake, ...rest });
     this.calls.push(['save', title, [...expectedPaths].sort()]);
     assert.equal(listed, true);
-    const savedAdds = this.checkpointMode ? new Set([...this.saved.keys()].filter(path => !this.sandbox.has(path) &&
+    const savedAdds = this.checkpointMode && this.head === this.checkpointSource ? new Set([...this.saved.keys()].filter(path => !this.sandbox.has(path) &&
       this.saved.get(path)?.equals(this.working.get(path)))) : new Set();
     const others = this.pending().filter(path => !savedAdds.has(path) && !(overrideMake ? overrideMake.expectedDiff : expectedPaths).includes(path));
     if (others.length) throw new Error(`Make lists other pending changes ${JSON.stringify(others)}`);
@@ -2255,7 +2255,7 @@ describe('make deploy recovery', () => {
     s.make.commitVersion();
     const saved = s.make.savedVersion;
     s.make.head = deployed;
-    await refuses(verify(), 'DEPLOY_VERIFY_FAILED', /checkpoint metadata is missing.*stays at tag-pending/);
+    await refuses(verify(), 'DEPLOY_VERIFY_FAILED', /head \w+ is not its saved pointer \w+ and its checkpoint metadata is missing.*stays at tag-pending/);
     assert.equal(readReceipt(receiptPath).stage, 'tag-pending');
     assert.deepEqual(s.p.tags(), []);
     s.make.head = saved;
@@ -3561,31 +3561,48 @@ it('a checkpoint with saved additions is ready for a normal deploy', async t => 
   s.make.checkpointMode = true;
   s.make.checkpointSource = s.make.head = 'c'.repeat(40);
   s.make.sandbox.delete('src/saved.ts');
-  s.make.hooks.afterWrite = async () => assert.equal(s.make.head, 'c'.repeat(40));
   assert.deepEqual(s.make.pending(), ['src/saved.ts']);
   landChange(s, { 'src/new.ts': 'new\n' });
   const plan = await deployPlan(s.make, s.opts, s.deps);
   const applied = await deployApply(s.make, { ...s.opts, planPath: plan.planPath }, s.deps);
   assert.equal(applied.stage, 'deployed');
-  assert.equal(s.make.head, 'c'.repeat(40));
   assert.deepEqual(s.make.pending(), ['src/new.ts', 'src/saved.ts']);
   assert.deepEqual(s.p.tags(), ['make-deploy/0']);
   assert.equal((await deployVerify(s.make, { ...s.opts, receiptPath: applied.receiptPath }, s.deps)).stage, 'deployed');
 });
 
-it('a moved checkpoint head stops before the next batch write', async t => {
+it('a checkpoint head moved during the writes stops the deploy before a version is saved', async t => {
   const s = setup(t, { files: { ...BASE, 'src/saved.ts': 'saved\n' } });
   s.make.checkpointMode = true;
   s.make.checkpointSource = s.make.head = 'c'.repeat(40);
   s.make.sandbox.delete('src/saved.ts');
-  const files = Object.fromEntries(Array.from({ length: 26 }, (_, n) => [`src/added-${String(n).padStart(2, '0')}.ts`, `file ${n}\n`]));
-  landChange(s, files);
+  landChange(s, { 'src/new.ts': 'new\n' });
   const plan = await deployPlan(s.make, s.opts, s.deps);
-  let writes = 0;
-  s.make.hooks.afterWrite = async () => { if (++writes === 25) s.make.head = 'e'.repeat(40); };
-  await refuses(deployApply(s.make, { ...s.opts, planPath: plan.planPath }, s.deps), 'DEPLOY_MAKE_STATE', /checkpoint head moved before another write/);
-  assert.equal(writes, 25);
-  assert.equal(s.make.writes.some(([kind]) => kind === 'save'), false);
+  s.make.hooks.afterWrite = async () => { s.make.head = 'e'.repeat(40); };
+  const error = await deployApply(s.make, { ...s.opts, planPath: plan.planPath }, s.deps).catch(cause => cause);
+  assert.equal(error.code, 'DEPLOY_WRITE_FAILED');
+  assert.match(error.message, /refused the save before creating a version: .*src\/saved\.ts/);
+  assert.equal(readReceipt(error.receiptPath).stage, 'written');
+  assert.equal(s.make.version, 3);
+});
+
+it('abort closes a normal receipt when a checkpoint addition is a path Make never lists', async t => {
+  const s = setup(t);
+  s.make.checkpointMode = true;
+  s.make.checkpointSource = s.make.head = 'c'.repeat(40);
+  s.make.sandbox.delete(PROJECT_MARKER);
+  assert.deepEqual(s.make.pending(), []);
+  const original = [...s.make.working].map(([file, bytes]) => [file, bytes.toString()]).sort();
+  landChange(s, { 'src/new.ts': 'new\n' });
+  const plan = await deployPlan(s.make, s.opts, s.deps);
+  s.make.hooks.save = 'refused';
+  const error = await deployApply(s.make, { ...s.opts, planPath: plan.planPath }, s.deps).catch(cause => cause);
+  assert.equal(error.code, 'DEPLOY_WRITE_FAILED');
+  const aborted = await deployAbort(s.make, { receiptPath: error.receiptPath }, s.deps);
+  assert.equal(aborted.outcome, 'aborted');
+  assert.equal(readReceipt(error.receiptPath).outcome, 'aborted');
+  assert.deepEqual([...s.make.working].map(([file, bytes]) => [file, bytes.toString()]).sort(), original);
+  assert.equal(s.make.version, 3);
 });
 
 it('verify adopts an earlier re-save receipt when the checkpoint pointer stayed unchanged', async t => {

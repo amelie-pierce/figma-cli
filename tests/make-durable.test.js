@@ -979,6 +979,13 @@ test('real checked save carries LMA checkpoint additions through tracker, page g
   refused.client._settleTracker = async (current, expected) => current;
   await assert.rejects(refused.client.saveCheckedVersion('Deploy', [planned], { listed: true }), /other pending changes/);
   assert.equal(refused.calls.some(call => call[0] === 'action'), false);
+
+  const moved = checkedClient({ before: { ...before, head: 'e'.repeat(40) } });
+  let movedSettle;
+  moved.client._settleTracker = async (current, expected) => { movedSettle = expected; return current; };
+  await assert.rejects(moved.client.saveCheckedVersion('Deploy', [planned], { listed: true }), /other pending changes/);
+  assert.deepEqual(movedSettle, [planned]);
+  assert.equal(moved.calls.some(call => call[0] === 'action'), false);
 });
 
 test('a checked version saves an unlisted path against the saved tree and verifies the tree', async () => {

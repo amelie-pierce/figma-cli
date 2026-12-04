@@ -16,7 +16,7 @@
 - [local.md](local.md): `make clone`, `install`, `pull` and `dev` for running a team-mode project from GitHub `main`; kit refusal, `.npmrc` handling and the frozen, script-free pnpm install.
 - [team.md](team.md): `figma-cli team` verbs for designers; own-branch and push rules in code, save checks, conflict auto-resolution limits, and the current-head non-author approval for merge.
 - [review.md](review.md): cross-review verbs (`team reviews`, `review`, `comment`, `approve`, `request-changes`, `feedback`, `address`); no self-review, no push from the detached review copy, commit-pinned approvals, and how Lavish notes map to pull request comments.
-- [mode.md](mode.md): `make mode team|solo`, the only path that adds or removes the team marker; content-checked save, gate exemption scope, reload verification and receipts.
+- [mode.md](mode.md): `make mode team|solo`, the only path that adds or removes the team marker; tree-checked save, gate exemption scope, reload verification and receipts.
 - [deploy.md](deploy.md): `make deploy`, a repo admin's deploy of GitHub `main` into a team-mode Make file; checkpoint-aware baseline guards, the `.figma-cli/deploy-ignore` list, content-compared plan, write order, receipt, tag and recovery stages, why root creates are refused, and the live proofs.
 - [size-and-timeouts.md](size-and-timeouts.md): why one huge source file times out, the former 5 s per-request bridge cap behind the ADC status timeouts, the read-only `--timeout` hint, and the warn-only size rule on `make status` and `make deploy`.
 - [write-cost.md](write-cost.md): where the seconds per durable write go (tree scans, tracker lag, flatten, sandbox requests) and how `writeDurableBatch` pays them once per batch for deploys, kit upgrades, sync and releases.
