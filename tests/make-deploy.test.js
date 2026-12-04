@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { gitBlobSha, gitTreeSha } from '../src/git-tree.js';
 import { batchBarred } from '../src/make-batch.js';
 import { MakeClient } from '../src/make-client.js';
-import { DEPLOY_IGNORE, requireMakeReady, classify, defaultReadBlob, deployDir, deployAbort, deployApply, deployPlan, deployResume, deployVerify, driftProblems, entryPlaceholder, ignoreMatcher, ignorePatterns, planDigest, readReceipt } from '../src/make-deploy.js';
+import { DEPLOY_IGNORE, requireMakeReady, classify, defaultReadBlob, deployDir, deployAbort, deployApply, deployPlan, deployResume, deployVerify, driftProblems, resavePaths, entryPlaceholder, ignoreMatcher, ignorePatterns, planDigest, readReceipt } from '../src/make-deploy.js';
 import { markerContent } from '../src/make-mode.js';
 import { isMakeManaged, PROJECT_MARKER } from '../src/make-project.js';
 import { defaultRun } from '../src/make-team.js';
@@ -3482,4 +3482,97 @@ it('abort finishes with Make-managed working config unsaved and leaves it alone'
   assert.equal(readReceipt(error.receiptPath).outcome, 'aborted');
   assert.deepEqual([...s.make.working].map(([file, bytes]) => [file, bytes.toString()]).sort(), original);
   assert.equal(touches(s, path), false);
+});
+
+
+describe('guarded verify re-save', () => {
+  const fixture = () => {
+    const paths = Array.from({ length: 16 }, (_, i) => `src/added${i}.ts`);
+    const files = paths.map(path => ({ path, op: 'add', afterSha256: sha256(path) }));
+    const flat = new Map(paths.map(path => [path, { mode: '100644', blob: gitBlobSha(Buffer.from(path)) }]));
+    const tree = 'a'.repeat(40), version = 'b'.repeat(40);
+    return { paths, main: new Map(flat), receipt: { stage: 'saved-drift', outcome: 'uncertain', makeAfter: { versionGitSha: version, tree }, plan: { files, excluded: [] } },
+      status: { persistence: { mode: 'git', hasBaseline: true, savedVersion: version, pendingCount: 16, pendingPaths: paths, isLoading: false, error: false },
+        treeSource: 'saved-version', head: 'c'.repeat(40), makeTree: tree, workingTree: tree, makeFlat: new Map(flat), workingFlat: new Map(flat),
+        workingSha256: new Map(paths.map(path => [path, sha256(path)])) } };
+  };
+  it('accepts exactly the 16 recorded additions and refuses every unsafe precondition', () => {
+    const good = fixture();
+    assert.deepEqual(resavePaths(good.status, good.receipt, good.main), [...good.paths].sort());
+    const changes = [
+      f => { f.receipt.stage = 'saved'; }, f => { f.receipt.resave = { state: 'attempted' }; },
+      f => { f.receipt.makeAfter.versionGitSha = 'd'.repeat(40); }, f => { f.receipt.makeAfter.tree = null; },
+      f => { f.status.workingTree = 'd'.repeat(40); }, f => { f.status.makeTree = 'd'.repeat(40); },
+      f => { f.status.treeSource = 'sandbox-head'; }, f => { f.status.persistence.mode = 'snapshot'; },
+      f => { f.status.persistence.hasBaseline = false; }, f => { f.status.persistence.isLoading = true; },
+      f => { f.status.persistence.error = true; }, f => { f.status.persistence.pendingCount = 15; },
+      f => { f.status.persistence.pendingPaths = []; f.status.persistence.pendingCount = 0; },
+      f => { f.status.persistence.pendingPaths = [...f.paths.slice(0, 15), 'src/foreign.ts']; },
+      f => { f.receipt.plan.files[0].op = 'modify'; }, f => { f.status.workingSha256.set(f.paths[0], 'f'.repeat(64)); },
+      f => { f.status.workingFlat.delete(f.paths[0]); }, f => { f.main.delete(f.paths[0]); },
+    ];
+    for (const change of changes) { const f = fixture(); change(f); assert.equal(resavePaths(f.status, f.receipt, f.main), null); }
+  });
+  it('reports a behind head even with no pending files in a normal deploy', () => {
+    const f = fixture(); f.status.persistence.pendingCount = 0; f.status.persistence.pendingPaths = [];
+    assert.match(driftProblems(f.status, { ...f.receipt, mode: 'normal' }, f.main).join('; '), /head is not its saved pointer/);
+  });
+  it('re-saves the 16 additions once and tags the confirmed version', async t => {
+    const s = setup(t);
+    const additions = Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`src/added${i}.ts`, `file ${i}\n`]));
+    landChange(s, additions);
+    const plan = await deployPlan(s.make, { ...s.opts, overrideMake: true }, s.deps);
+    const applied = await deployApply(s.make, { ...s.opts, planPath: plan.planPath, confirmOverride: plan.digest.slice(0, 12) }, s.deps);
+    const originalHead = s.make.head;
+    const pending = Object.keys(additions).sort();
+    const receipt = readReceipt(applied.receiptPath);
+    receipt.stage = 'saved-drift'; receipt.makeAfter.tree = s.make.tree(s.make.saved);
+    delete receipt.receiptPath;
+    writeFileSync(applied.receiptPath, JSON.stringify(receipt));
+    s.make.head = 'c'.repeat(40);
+    s.make.pending = () => pending;
+    s.make.saveCheckedVersion = async (title, paths, options) => {
+      assert.deepEqual(paths, pending); assert.equal(options.resavePin.savedVersion, originalHead);
+      s.make.calls.push(['resave', paths]);
+      const version = s.make.commitVersion();
+      s.make.pending = () => [];
+      return version;
+    };
+    const verified = await deployVerify(s.make, { ...s.opts, receiptPath: applied.receiptPath }, s.deps);
+    assert.equal(verified.stage, 'deployed');
+    const recorded = readReceipt(applied.receiptPath);
+    assert.deepEqual(recorded.resave.paths, pending);
+    assert.equal(recorded.resave.versionGitSha, recorded.makeAfter.versionGitSha);
+    assert.equal(s.make.calls.filter(([kind]) => kind === 'resave').length, 1);
+    assert.deepEqual(s.p.tags(), ['make-deploy/0']);
+    // A recorded attempt without confirmation must never be replayed, even
+    // if the current tracker looks clean.
+    recorded.resave.state = 'attempted'; recorded.stage = 'save-uncertain'; recorded.outcome = 'uncertain';
+    delete recorded.receiptPath;
+    writeFileSync(applied.receiptPath, JSON.stringify(recorded));
+    await refuses(deployVerify(s.make, { ...s.opts, receiptPath: applied.receiptPath }, s.deps), 'DEPLOY_SAVE_UNCERTAIN', /already attempted/);
+    assert.equal(s.make.calls.filter(([kind]) => kind === 'resave').length, 1);
+  });
+  it('does not adopt or tag a re-save whose post-save tree changed', async t => {
+    const s = setup(t);
+    landChange(s, { 'src/added.ts': 'added\n' });
+    const plan = await deployPlan(s.make, { ...s.opts, overrideMake: true }, s.deps);
+    const applied = await deployApply(s.make, { ...s.opts, planPath: plan.planPath, confirmOverride: plan.digest.slice(0, 12) }, s.deps);
+    const receipt = readReceipt(applied.receiptPath), originalVersion = receipt.makeAfter.versionGitSha;
+    receipt.stage = 'saved-drift'; receipt.makeAfter.tree = s.make.tree(s.make.saved);
+    delete receipt.receiptPath; writeFileSync(applied.receiptPath, JSON.stringify(receipt));
+    s.make.head = 'c'.repeat(40); s.make.pending = () => ['src/added.ts'];
+    s.make.saveCheckedVersion = async () => {
+      s.make.working.set('src/foreign.ts', Buffer.from('foreign'));
+      const version = s.make.commitVersion(); s.make.pending = () => [];
+      return version;
+    };
+    await refuses(deployVerify(s.make, { ...s.opts, receiptPath: applied.receiptPath }, s.deps), 'DEPLOY_SAVE_UNCERTAIN', /did not preserve/);
+    const after = readReceipt(applied.receiptPath);
+    assert.equal(after.makeAfter.versionGitSha, originalVersion);
+    assert.equal(after.resave.state, 'attempted');
+    assert.equal(after.stage, 'save-uncertain');
+    assert.deepEqual(s.p.tags(), []);
+  });
+
 });

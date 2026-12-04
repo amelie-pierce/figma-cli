@@ -181,7 +181,7 @@ Receipts are `figma-cli/make-deploy-receipt@1` files in `~/.figma-cli/deploys/`,
 | `saving`, `save-uncertain`, `saved-unverified`, `saved`, `tag-pending` | createVersion may have run | `--verify` only; never save again |
 | `saved-drift`, `tag-clash` | the version exists but is not the deploy | the next dry run plans from it |
 
-`--verify` reloads the tab (`reloadPage`). It adopts a version that an unconfirmed save created only when that version's saved content equals `main`; any other version may hold Make edits, so verify fails and leaves the receipt's stage unchanged (never `saved-drift`). It checks the saved content against `main`, pushes a missing tag and appends `fresh-sandbox-verified`. When a version this deploy recorded no longer holds `main`, verify records `saved-drift`, so the receipt stops blocking; the next dry run plans from that version, or meets the make-ahead guard once Make has moved past it. A `tag-pending` receipt already passed the drift check at save time, so verify pushes its tag even when Make has changed since.
+`--verify` reloads the tab (`reloadPage`). It adopts a version that an unconfirmed save created only when that version's saved content equals `main`; any other version may hold Make edits, so verify fails and leaves the receipt's stage unchanged (never `saved-drift`). It checks the saved content against `main`, pushes a missing tag and appends `fresh-sandbox-verified`. When a version this deploy recorded no longer holds `main`, verify records `saved-drift`, so the receipt stops blocking; the next dry run plans from that version, or meets the make-ahead guard once Make has moved past it. A `tag-pending` receipt already passed the drift check at save time, so verify may push its tag when Make has changed since, provided head still equals the saved pointer.
 
 ## Live proof (2026-10-15)
 
@@ -200,3 +200,7 @@ Run on scratch Make `2X8cYvemgPmUJSZ5GWaeRB` and repo `amelie-pierce/figma-testi
 - Not proven live: a tag clash. Integration tests cover it.
 
 Tests: `tests/make-deploy.test.js` uses a stateful fake Make, fake `gh` and `pnpm`, and local bare repos. Also see `tests/make-durable.test.js` and `tests/make-project.test.js`.
+
+## Guarded re-save (Updated 2026-12-04)
+
+A `saved-drift` verify may re-save exactly the pending planned additions when the saved pointer and tree match the receipt, working and saved trees agree, deployed content matches, and each pending hash matches the plan (`src/make-deploy.js:1717`, `src/make-client.js:1562`). The receipt records the attempt before the save to prevent replay; the new version is adopted only after the unchanged tree, empty pending set and head/pointer equality are checked. Verify checks head equality for every deploy (`src/make-deploy.js:1334`). This recovery remains UNVERIFIED live; tests use fake Make only.

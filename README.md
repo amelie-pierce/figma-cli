@@ -387,7 +387,7 @@ its working copy. See
 When Make's saved-version tracker is out of step, an admin can use a reviewed
 `--override-make` plan to deploy current `main` against the files Make serves.
 This mode requires a digest confirmation to apply and a fresh-reload `--verify`
-before the deploy tag is pushed. See the [override contract](REFERENCE.md#deploying-main-to-make-make-deploy).
+before the deploy tag is pushed. A verify of a `saved-drift` receipt may re-save pending added files once, only when the receipt, saved pointer, saved and working trees, deployed content, and planned file hashes all agree. It records the attempt and verifies the new version before tagging; an uncertain attempt is never retried automatically. Every verification also checks the sandbox head against the saved pointer. See the [override contract](REFERENCE.md#deploying-main-to-make-make-deploy).
 
 `make export-delta` writes an explicit saved-version Make delta for workspace
 `atomic-cli intake-make-delta --from`. `make sync` accepts a committed

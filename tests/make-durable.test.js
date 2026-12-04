@@ -1753,3 +1753,37 @@ test('save-version --first-version saves an expected Make-managed path and refus
   await assert.rejects(unexpected.client.saveFirstVersion('First', ['src/probe.ts'], { since }), /unrelated or missing.*\.figma\/make\/site\.json/);
   assert.equal(unexpected.calls.some(call => call[0] === 'first'), false);
 });
+
+test('guarded re-save rechecks pointer, trees, head, pending set and planned hashes before creating a version', async () => {
+  const path = 'src/App.tsx', digest = hash('same'), tree = 'd'.repeat(40);
+  const before = savedStatus({ persistence: { ...state([path]), pendingCount: 1 }, makeFlat: sinceFlat,
+    workingFlat: sinceFlat, makeTree: tree, workingTree: tree, workingSha256: new Map([[path, digest]]) });
+  const pin = { savedVersion: base, head, tree };
+  const mutations = [
+    s => { s.persistence.savedVersion = next; }, s => { s.head = next; },
+    s => { s.makeTree = next; }, s => { s.workingTree = next; },
+    s => { s.persistence.pendingPaths = ['src/foreign.ts']; }, s => { s.persistence.pendingCount = 2; },
+    s => { s.workingSha256.set(path, hash('other')); },
+  ];
+  for (const mutate of mutations) {
+    const status = { ...before, persistence: { ...before.persistence }, workingSha256: new Map(before.workingSha256) };
+    mutate(status);
+    const { client, calls } = checkedClient({ before: status });
+    await assert.rejects(client.saveCheckedVersion('re-save', [path], { listed: true, resavePin: pin, plannedContent: new Map([[path, digest]]) }), /guarded re-save/);
+    assert.equal(calls.some(call => call[0] === 'action'), false);
+  }
+});
+
+test('guarded re-save uses the exact pending additions even though the saved content is unchanged', async () => {
+  const path = 'src/App.tsx', digest = hash('same'), tree = 'd'.repeat(40);
+  const before = savedStatus({ persistence: { ...state([path]), pendingCount: 1 }, makeFlat: sinceFlat,
+    workingFlat: sinceFlat, makeTree: tree, workingTree: tree, workingSha256: new Map([[path, digest]]) });
+  const after = { ...afterStatus(tree), makeFlat: sinceFlat, workingFlat: sinceFlat };
+  const { client, calls } = firstVersionClient({ statuses: [before, after],
+    version: { id: 'version-id', versionNumber: 9, gitSha: next },
+    drift: [before.persistence, { ...state(), savedVersion: next }] });
+  const result = await client.saveCheckedVersion('re-save', [path], { listed: true,
+    plannedContent: new Map([[path, digest]]), resavePin: { savedVersion: base, head, tree } });
+  assert.equal(result.tree, tree);
+  assert.deepEqual(calls.filter(call => call[0] === 'first'), [['first', undefined, [path]]]);
+});

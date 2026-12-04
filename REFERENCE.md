@@ -713,14 +713,16 @@ Recovery:
 | A write, before any save (`DEPLOY_WRITE_FAILED`) | `writing` / `written` | `--resume` writes the remaining paths and saves; each planned path must hold its before or after content and nothing else may be unsaved; a planned dependency file Make's install regenerated, and a lockfile already holding main's content, is written again through the client. `--abort` restores the written paths from backups, with dependency files last. A planned UTF-8 file that Make's code editor wrote back with only CRLF turned into LF counts as the deploy's own write: `--resume` writes main's exact bytes again, and `--abort` restores it when the clone (`--dir`, default the current folder) supplies main's bytes; any other difference, including a trailing newline, still stops. It waits for Make's install after each dependency change, rechecks planned paths, and keeps the restored list across retries. For a normal deploy, it finishes when the working copy has no unsaved content outside `.figma/make/` and never-read paths, by the same rule as readiness; when only a lockfile without an original backup still differs, it names that path with its hashes and stops: the receipt has no backup of it, so let Make finish its install from the restored `package.json`, check `make status`, and if the lockfile still differs restore the saved version from Make's version history (never hand-edit the lockfile), then run `--abort` once more to close the receipt. |
 | createVersion ran but was not confirmed (`DEPLOY_SAVE_UNCERTAIN`) | `save-uncertain` / `saved-unverified` | `--verify` only; the save is never retried |
 | Saved, but the drift check could not read Make (`DEPLOY_DRIFT`) | `saved` | `--verify`; if Make has moved past the saved version, it records `saved-drift` |
-| Saved, but Make does not equal `main` (`DEPLOY_DRIFT`) | `saved-drift` | Look at the listed paths; the next dry run plans from this version, or refuses as make-ahead when Make has moved past it |
+| Saved, but Make does not equal `main` (`DEPLOY_DRIFT`) | `saved-drift` | Inspect the listed paths; verify may perform the guarded re-save described below, otherwise the next dry run plans from this version or refuses if Make moved past it |
 | Tag number taken after the save | `tag-clash` | A new dry run plans from this version |
-| Tag push failed | `tag-pending` | `--verify` pushes it, even when Make has changed since, because the save already passed the drift check |
+| Tag push failed | `tag-pending` | `--verify` may push it when Make changed since the save, provided sandbox head still equals the saved pointer |
 
 `--verify` reloads the Make tab, requires Make's saved version and tree to be the
 deploy's with nothing pending, adopts the version an unconfirmed save created,
 pushes a missing tag and marks the receipt `fresh-sandbox-verified`. A warm match
 right after the save is not proof that the version persists.
+
+A `saved-drift` verify can perform one guarded re-save of pending planned additions when the saved pointer and trees match the receipt, deployed content matches, and all pending hashes match the plan. The attempt is recorded before the save; an uncertain attempt requires inspection and is not retried. The new saved tree must be unchanged, pending empty and sandbox head equal to the saved pointer before tagging. All verification checks head against the saved pointer.
 
 **Guarded current-main override.** `--override-make` plans against Make's served
 working tree, even if its saved-version tracker is in error or Make contains
@@ -760,7 +762,7 @@ even if a reload shows the old pointer. Override apply never pushes the deploy t
 reloads Make and requires a clean tracker, zero pending paths, matching saved
 pointer and sandbox head, and main-equal content apart from explicitly kept
 Make-only files before pushing the tag. A mismatch records `saved-drift` with
-no tag and no save retry.
+no tag. A later verify may perform the guarded re-save described below.
 
 The project inventory never reads `.npmrc` or `.figma/design-context/`, even
 when Make's saved tree tracks them, so deploy comparisons of the working copy

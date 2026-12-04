@@ -1562,13 +1562,24 @@ export class MakeClient {
   // content: before createVersion each one is checked against the working copy
   // read just now, so a path Make does not list (an unchanged-looking config
   // file) still has to equal the plan byte for byte.
-  async saveCheckedVersion(title, expectedPaths, { firstVersion = false, since, listed = false, overrideMake, makeManaged = false, verifiedContent, landedContent, plannedContent } = {}) {
+  async saveCheckedVersion(title, expectedPaths, { firstVersion = false, since, listed = false, overrideMake, makeManaged = false, verifiedContent, landedContent, plannedContent, resavePin } = {}) {
     saveRequest(title, expectedPaths);
     if (firstVersion && !/^[a-f0-9]{40}$/.test(since || '')) {
       throw new Error('--first-version requires --since <commit>: the sandbox head make status reported before the writes.');
     }
     let before = await this.projectStatus();
-    if (listed) before = await this.settleCheckedStatus(before, { overrideMake, plannedPaths: expectedPaths, verifiedContent, landedContent });
+    if (listed && !resavePin) before = await this.settleCheckedStatus(before, { overrideMake, plannedPaths: expectedPaths, verifiedContent, landedContent });
+    if (resavePin) {
+      const state = before.persistence;
+      const paths = [...(state?.pendingPaths || [])].sort();
+      if (!listed || firstVersion || overrideMake || !(plannedContent instanceof Map) || !expectedPaths.length ||
+          before.treeSource !== 'saved-version' || state?.savedVersion !== resavePin.savedVersion ||
+          before.head !== resavePin.head || before.makeTree !== resavePin.tree || before.workingTree !== resavePin.tree ||
+          state.pendingCount !== paths.length || JSON.stringify(paths) !== JSON.stringify([...expectedPaths].sort()) ||
+          expectedPaths.some(path => !/^[a-f0-9]{64}$/.test(plannedContent.get(path) || '') || before.workingSha256?.get(path) !== plannedContent.get(path))) {
+        throw new Error('Make state changed before the guarded re-save.');
+      }
+    }
     if (plannedContent) await this._requirePlannedContent(before, plannedContent);
     const state = requireGitMode(before.persistence, { firstVersion, overrideMake });
     if (overrideMake) await this._operation(async deadline => {
@@ -1603,7 +1614,7 @@ export class MakeClient {
     const deploySave = listed || !!overrideMake;
     const notRead = deploySave ? notInventoried(before.workingFlat) : () => false;
     const unread = makeManaged ? path => isMakeManaged(path) || notRead(path) : notRead;
-    const changedFiles = requireFirstVersionPending(baseFlat, before.workingFlat, overrideMake?.expectedDiff || expectedPaths,
+    const changedFiles = requireFirstVersionPending(baseFlat, before.workingFlat, overrideMake?.expectedDiff || (resavePin ? [] : expectedPaths),
       { contentOnly: deploySave, skip: unread });
     if (overrideMake && expectedPaths.some(path => !overrideMake.allowedPaths.includes(path))) {
       throw new Error('Override save paths differ from the reviewed receipt.');
