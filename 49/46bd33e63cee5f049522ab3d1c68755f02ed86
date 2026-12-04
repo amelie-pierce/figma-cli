@@ -1,0 +1,33 @@
+src/make-client.js
+  s_2b5eee884534d4::t_63c80d027b6cf0 1622,1647-1649,1656,1661,1676
+src/make-deploy.js
+  s_2b5eee884534d4::t_3318f90923a1b7 1878
+tests/make-deploy.test.js
+  s_0a9145744036ce::t_f5fa479a631d9a 2219-2241,3667-3688
+tests/make-durable.test.js
+  s_0a9145744036ce::t_7e01e35c623ac6 1792-1805
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4946bd33e63cee5f049522ab3d1c68755f02ed86",
+  "prompts": {},
+  "sessions": {
+    "s_0a9145744036ce": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23e8b-c37e-7bd0-8ba1-2241b9bcec90",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    },
+    "s_2b5eee884534d4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23ee9-2507-7b03-9441-66059749cf13",
+        "model": "gpt-6-sol"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    }
+  }
+}
