@@ -116,13 +116,13 @@ function contentVerifiedListed(status, landedContent) {
 }
 
 function listedPendingOf(status, overrideMake, plannedPaths = []) {
-  const planned = new Set(plannedPaths);
-  // A planned dot file below visible folders may be pending; paths inside dot
-  // folders and root dot files remain excluded because Make may omit them.
+  const savedAdds = savedCheckpointAdds(status);
+  const planned = new Set([...plannedPaths, ...savedAdds]);
+  // A planned or saved checkpoint dot file below visible folders may be pending;
+  // paths inside dot folders and root dot files remain excluded because Make may omit them.
   const listed = path => !treeHidden(path) || (planned.has(path) && path.includes('/') &&
     path.split('/').slice(0, -1).every(part => !part.startsWith('.')));
   if (status.treeSource === 'saved-version') {
-    const savedAdds = savedCheckpointAdds(status);
     return [...new Set([...status.makeFlat.keys(), ...status.workingFlat.keys(), ...savedAdds])]
       .filter(path => listed(path) && (status.makeFlat.get(path)?.blob !== status.workingFlat.get(path)?.blob || savedAdds.has(path)));
   }

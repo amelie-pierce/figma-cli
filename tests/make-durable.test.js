@@ -988,6 +988,19 @@ test('real checked save carries LMA checkpoint additions through tracker, page g
   assert.equal(moved.calls.some(call => call[0] === 'action'), false);
 });
 
+test('settle expects a saved checkpoint addition that is a nested dot file Make keeps listing', async () => {
+  const dotAdd = 'src/vendor/atomic-aui/tokens/generated/.generated';
+  const planned = 'src/new.ts';
+  const savedFlat = new Map([...sinceFlat, ...flat({ [dotAdd]: '4'.repeat(40) })]);
+  const workingFlat = new Map([...savedFlat, ...flat({ [planned]: '5'.repeat(40) })]);
+  const listed = state([planned, dotAdd]);
+  const status = savedStatus({ persistence: listed, headRef: 'ref: refs/heads/main',
+    checkpoint: { activeRef: 'refs/heads/main', sourceCommit: head }, headFlat: sinceFlat, makeFlat: savedFlat, workingFlat });
+  const { client } = fakeClient({ post: listed });
+  client._operation = fn => fn(Date.now() + 1000);
+  assert.equal(await client.settleCheckedStatus(status, { plannedPaths: [planned] }), status);
+});
+
 test('a checked version saves an unlisted path against the saved tree and verifies the tree', async () => {
   const { client, calls } = checkedClient({ before: savedStatus() });
   const result = await client.saveCheckedVersion('Mode', ['.figma-cli/project.json']);

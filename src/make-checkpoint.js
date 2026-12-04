@@ -19,7 +19,8 @@ export function savedHead(status) {
       reason: `Make sandbox head ${status?.head ?? 'unknown'} is not its saved pointer ${status?.persistence?.savedVersion ?? 'unknown'} and its checkpoint metadata is ${checkpoint?.error ?? 'missing'}` };
   }
   if (status.headRef !== 'ref: refs/heads/main' || status.head !== checkpoint.sourceCommit || checkpoint.activeRef !== 'refs/heads/main') {
-    return { ok: false, code: 'DEPLOY_MAKE_STATE', reason: 'Make sandbox head is not the saved checkpoint sourceCommit on main' };
+    return { ok: false, code: 'DEPLOY_MAKE_STATE',
+      reason: `Make sandbox head ${status.head ?? 'unknown'} at ${status.headRef ?? 'no ref'} is not the saved checkpoint sourceCommit ${checkpoint.sourceCommit ?? 'unknown'} active on ${checkpoint.activeRef ?? 'no ref'}; both must be on refs/heads/main` };
   }
   return { ok: true, checkpoint: true };
 }

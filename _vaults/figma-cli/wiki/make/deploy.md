@@ -36,7 +36,8 @@ Updated 2026-11-03: plan and apply refuse edited release-installed AtomicAUI fil
 
 Resume and the final save pass planned paths into the pending-set comparison.
 A planned nested dot file that Make lists is expected when its checked content
-differs from the saved copy. Paths inside dot folders and root dot files remain
+differs from the saved copy, and so is a saved checkpoint addition at such a
+path, which Make keeps listing. Paths inside dot folders and root dot files remain
 excluded from this comparison; Make is known to omit `.figma-cli/` paths from
 its pending list. Root instruction files remain optional
 (`src/make-deploy.js:1181`, `src/make-client.js:64`, `src/make-client.js:684`,

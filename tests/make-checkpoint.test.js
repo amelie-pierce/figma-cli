@@ -62,9 +62,11 @@ test('tracked human edits and moved pointer are refused', () => {
   status.persistence.pendingPaths = [];
   status.persistence.pendingCount = 0;
   assert.equal(savedBaseline(status).code, 'DEPLOY_MAKE_STATE');
+  assert.match(savedBaseline(status).reason, new RegExp(`head e{40} .*sourceCommit ${status.checkpoint.sourceCommit}`));
   status.head = states[2].head;
   status.headRef = 'ref: refs/heads/other';
   assert.equal(savedBaseline(status).code, 'DEPLOY_MAKE_STATE');
+  assert.match(savedBaseline(status).reason, /at ref: refs\/heads\/other is not/);
   status.headRef = states[2].headRef;
   status.persistence.savedVersion = 'a'.repeat(40);
   assert.match(driftProblems(status, { mode: 'normal', makeAfter: { versionGitSha: states[2].savedVersion }, plan: { excluded: [] } }, status.makeFlat).join(), /saved version is/);

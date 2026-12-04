@@ -1685,9 +1685,10 @@ export async function deployAbort(client, { receiptPath, dir } = {}, deps = {}) 
       ...reverted(receipt, status)];
     const pending = status.persistence?.pendingPaths || [];
     const adds = savedCheckpointAdds(status);
+    const unexpected = receipt.mode === 'override-make' ? pending : pending.filter(path => !adds.has(path));
     const pendingBack = receipt.mode === 'override-make'
       ? JSON.stringify([...pending].sort()) === JSON.stringify([...receipt.makeBefore.tracker.pendingPaths].sort())
-      : pending.every(path => adds.has(path));
+      : !unexpected.length;
     const unsaved = unsavedEdits(status);
     const differs = receipt.mode === 'override-make'
       ? (status.workingTree === receipt.makeBefore.workingTree ? null : `working tree ${status.workingTree} != original tree ${receipt.makeBefore.workingTree}`)
@@ -1704,7 +1705,7 @@ export async function deployAbort(client, { receiptPath, dir } = {}, deps = {}) 
         'Once the lockfile matches the saved version again, run --abort once more to close the receipt.');
     }
     if (!todo.length || round >= ROUNDS) {
-      stopAbort(null, `Restored ${restored.size} file(s), but Make still differs from its saved version: ${differs ?? `pending paths ${JSON.stringify(pending)}`}. Run --abort again.`);
+      stopAbort(null, `Restored ${restored.size} file(s), but Make still differs from its saved version: ${differs ?? `pending paths ${JSON.stringify(unexpected)}`}. Run --abort again.`);
     }
   }
   const restoredPaths = [...restored];

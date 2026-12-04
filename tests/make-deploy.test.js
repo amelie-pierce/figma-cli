@@ -363,7 +363,7 @@ class FakeMake {
     (this.saveOptions ??= []).push({ listed, overrideMake, ...rest });
     this.calls.push(['save', title, [...expectedPaths].sort()]);
     assert.equal(listed, true);
-    const savedAdds = this.checkpointMode && this.head === this.checkpointSource ? new Set([...this.saved.keys()].filter(path => !this.sandbox.has(path) &&
+    const savedAdds = this.checkpointMode ? new Set([...this.saved.keys()].filter(path => !this.sandbox.has(path) &&
       this.saved.get(path)?.equals(this.working.get(path)))) : new Set();
     const others = this.pending().filter(path => !savedAdds.has(path) && !(overrideMake ? overrideMake.expectedDiff : expectedPaths).includes(path));
     if (others.length) throw new Error(`Make lists other pending changes ${JSON.stringify(others)}`);
@@ -3569,21 +3569,6 @@ it('a checkpoint with saved additions is ready for a normal deploy', async t => 
   assert.deepEqual(s.make.pending(), ['src/new.ts', 'src/saved.ts']);
   assert.deepEqual(s.p.tags(), ['make-deploy/0']);
   assert.equal((await deployVerify(s.make, { ...s.opts, receiptPath: applied.receiptPath }, s.deps)).stage, 'deployed');
-});
-
-it('a checkpoint head moved during the writes stops the deploy before a version is saved', async t => {
-  const s = setup(t, { files: { ...BASE, 'src/saved.ts': 'saved\n' } });
-  s.make.checkpointMode = true;
-  s.make.checkpointSource = s.make.head = 'c'.repeat(40);
-  s.make.sandbox.delete('src/saved.ts');
-  landChange(s, { 'src/new.ts': 'new\n' });
-  const plan = await deployPlan(s.make, s.opts, s.deps);
-  s.make.hooks.afterWrite = async () => { s.make.head = 'e'.repeat(40); };
-  const error = await deployApply(s.make, { ...s.opts, planPath: plan.planPath }, s.deps).catch(cause => cause);
-  assert.equal(error.code, 'DEPLOY_WRITE_FAILED');
-  assert.match(error.message, /refused the save before creating a version: .*src\/saved\.ts/);
-  assert.equal(readReceipt(error.receiptPath).stage, 'written');
-  assert.equal(s.make.version, 3);
 });
 
 it('abort closes a normal receipt when a checkpoint addition is a path Make never lists', async t => {

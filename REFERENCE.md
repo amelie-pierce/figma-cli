@@ -698,8 +698,8 @@ saves the version `deploy <sha7>` (a first deploy saves `deploy <sha7> (batch 1)
 this one; see **Entry files last**) whose saved tree must equal the checked working
 tree (Make may list only planned paths as pending). Resume and the final save
 include planned nested dot files, such as
-`src/vendor/atomic-aui/tokens/generated/.generated`, when checking that pending
-list. They still refuse unrelated pending paths. The deploy then checks the
+`src/vendor/atomic-aui/tokens/generated/.generated`, and saved checkpoint
+additions at such paths when checking that pending list. They still refuse unrelated pending paths. The deploy then checks the
 whole project root against `main`, and pushes the annotated tag `make-deploy/<n>` on the
 deployed commit. The tag message ends with the receipt's public JSON (no local
 paths). `make status` and the next deploy take the tagged commit's tree as the
