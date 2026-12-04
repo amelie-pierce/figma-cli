@@ -1,0 +1,14 @@
+_vaults/figma-cli/wiki/make/persistence.md
+  h_eb882fdf9e0ce8 52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "95a04cc52edf58572efbf3b4be53d899fc32c315",
+  "prompts": {},
+  "humans": {
+    "h_eb882fdf9e0ce8": {
+      "author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    }
+  }
+}
