@@ -15,7 +15,7 @@ import { compareVendor, digest, externalReceipt, sourcePath, vendorManifest, ver
 import { makeDurablePageAction, requireFirstVersionPending, requireGitMode, requireExactPending, TREE_HIDDEN_ROOT_FILES, UNLISTED_PERSISTED_PATHS } from './make-durable.js';
 import { gitBlobSha, isIgnored, parseIgnore } from './git-tree.js';
 import { isMakeManaged, lfsMatcher, PROJECT_EXCLUDES, PROJECT_MARKER, treeOf, workingFlat } from './make-project.js';
-import { notInventoried } from './make-unread.js';
+import { notInventoried, unreadDiffer } from './make-unread.js';
 import { SandboxGit } from './sandbox-git.js';
 import { READ_CONCURRENCY, mapLimit } from './lib/map-limit.js';
 import { MAX_BATCH_BYTES, MAX_BATCH_FILES, batchBarred } from './make-batch.js';
@@ -1575,6 +1575,7 @@ export class MakeClient {
       if (!listed || firstVersion || overrideMake || !(plannedContent instanceof Map) || !expectedPaths.length ||
           before.treeSource !== 'saved-version' || state?.savedVersion !== resavePin.savedVersion ||
           before.head !== resavePin.head || before.makeTree !== resavePin.tree ||
+          !(before.headFlat instanceof Map) || unreadDiffer(before.headFlat, before.makeFlat).length ||
           state.pendingCount !== paths.length || JSON.stringify(paths) !== JSON.stringify([...expectedPaths].sort()) ||
           expectedPaths.some(path => !/^[a-f0-9]{64}$/.test(plannedContent.get(path) || '') || before.workingSha256?.get(path) !== plannedContent.get(path))) {
         throw new Error('Make state changed before the guarded re-save.');

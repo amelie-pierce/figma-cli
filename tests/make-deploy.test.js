@@ -3551,7 +3551,7 @@ describe('guarded verify re-save', () => {
     const tree = 'a'.repeat(40), version = 'b'.repeat(40);
     return { paths, main: new Map(flat), receipt: { mode: 'override-make', stage: 'saved-drift', outcome: 'uncertain', makeAfter: { versionGitSha: version, tree }, plan: { files, excluded: [] } },
       status: { persistence: { mode: 'git', hasBaseline: true, savedVersion: version, pendingCount: 16, pendingPaths: paths, isLoading: false, error: false },
-        treeSource: 'saved-version', head: 'c'.repeat(40), makeTree: tree, workingTree: tree, makeFlat: new Map(flat), workingFlat: new Map(flat),
+        treeSource: 'saved-version', head: 'c'.repeat(40), makeTree: tree, workingTree: tree, makeFlat: new Map(flat), headFlat: new Map(flat), workingFlat: new Map(flat),
         workingSha256: new Map(paths.map(path => [path, sha256(path)])) } };
   };
   it('accepts exactly the 16 recorded additions and refuses every unsafe precondition', () => {
@@ -3569,14 +3569,20 @@ describe('guarded verify re-save', () => {
       f => { f.status.persistence.pendingPaths = [...f.paths.slice(0, 15), 'src/foreign.ts']; },
       f => { f.receipt.plan.files[0].op = 'modify'; }, f => { f.status.workingSha256.set(f.paths[0], 'f'.repeat(64)); },
       f => { f.status.workingFlat.delete(f.paths[0]); }, f => { f.main.delete(f.paths[0]); },
+      f => { f.status.headFlat.set('.figma/design-context/notes.md', { mode: '100644', blob: gitBlobSha(Buffer.from('unsaved\n')) }); },
+      f => { delete f.status.headFlat; },
     ];
     for (const change of changes) { const f = fixture(); change(f); assert.equal(resavePaths(f.status, f.receipt, f.main), null); }
   });
-  it('accepts a saved tree that tracks a .npmrc the working inventory never reads', () => {
+  it('accepts a saved tree that tracks a .npmrc the working inventory never reads, unless the sandbox head changed it', () => {
     const f = fixture();
-    f.status.makeFlat.set('.npmrc', { mode: '100644', blob: gitBlobSha(Buffer.from('registry=x\n')) });
+    const npmrc = { mode: '100644', blob: gitBlobSha(Buffer.from('registry=x\n')) };
+    f.status.makeFlat.set('.npmrc', npmrc);
+    f.status.headFlat.set('.npmrc', npmrc);
     f.status.makeTree = f.receipt.makeAfter.tree = 'e'.repeat(40);
     assert.deepEqual(resavePaths(f.status, f.receipt, f.main), [...f.paths].sort());
+    f.status.headFlat.set('.npmrc', { mode: '100644', blob: gitBlobSha(Buffer.from('registry=y\n')) });
+    assert.equal(resavePaths(f.status, f.receipt, f.main), null);
   });
   it('reports a behind head even with no pending files in a normal deploy', () => {
     const f = fixture(); f.status.persistence.pendingCount = 0; f.status.persistence.pendingPaths = [];
@@ -3712,6 +3718,20 @@ describe('guarded verify re-save', () => {
     s.make.saveCheckedVersion = async () => { const version = s.make.commitVersion(); s.make.pending = () => []; return version; };
     assert.equal((await verify()).stage, 'deployed');
     assert.deepEqual(s.p.tags(), ['make-deploy/0']);
+  });
+
+  it('does not re-save while the sandbox head holds an unsaved write the inventory never reads', async t => {
+    const { s, verify, receipt } = await driftedOverride(t, { 'src/added.ts': 'added\n' });
+    await refuses(verify(), 'DEPLOY_VERIFY_FAILED', /guarded re-save of the 1 pending added file/);
+    s.make.sandbox.set('.figma/design-context/notes.md', Buffer.from('unsaved\n'));
+    const count = { saves: 0 };
+    s.make.saveCheckedVersion = cleanSave(s, count);
+    const error = await verify().catch(cause => cause);
+    assert.equal(error.code, 'DEPLOY_VERIFY_FAILED');
+    assert.doesNotMatch(error.message, /guarded re-save/);
+    assert.equal(count.saves, 0);
+    assert.deepEqual([receipt().stage, receipt().resave], ['saved-drift', undefined]);
+    assert.deepEqual(s.p.tags(), []);
   });
 
   it('does not adopt or tag a re-save whose saved tree changed', async t => {

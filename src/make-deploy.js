@@ -8,7 +8,7 @@ import { batchBarred, chunkBatch, DEPENDENCY_FILES } from './make-batch.js';
 import { requireGitMode, TREE_HIDDEN_ROOT_FILES } from './make-durable.js';
 import { requireLocalVendorUnedited } from './make-vendor-lock.js';
 import { isSizeChecked, sizeWarnings } from './make-size.js';
-import { notInventoried } from './make-unread.js';
+import { notInventoried, unreadDiffer } from './make-unread.js';
 import { reloadReminder, staleSaveNotice, staleTabNotice, untaggedDeployNotice } from './make-deploy-notices.js';
 import { importOrder } from './make-deploy-order.js';
 import { nextDeploySequence } from './make-deploy-runner.js';
@@ -1731,6 +1731,7 @@ export function resavePaths(status, receipt, mainFlat) {
       !Array.isArray(state.pendingPaths) || !state.pendingPaths.length || state.pendingCount !== state.pendingPaths.length ||
       new Set(state.pendingPaths).size !== state.pendingPaths.length ||
       contentDiff(status.workingFlat, status.makeFlat, notInventoried(status.workingFlat)).length ||
+      !(status.headFlat instanceof Map) || unreadDiffer(status.headFlat, status.makeFlat).length ||
       contentDiff(status.makeFlat, mainFlat, skipOf(receipt.plan)).length) return null;
   const adds = new Map(receipt.plan.files.filter(file => file.op === 'add').map(file => [file.path, file.afterSha256]));
   if (state.pendingPaths.some(path => !adds.has(path) || !/^[a-f0-9]{64}$/.test(adds.get(path) || '') || status.workingSha256?.get(path) !== adds.get(path))) return null;
