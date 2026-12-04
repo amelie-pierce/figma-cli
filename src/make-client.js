@@ -1556,6 +1556,10 @@ export class MakeClient {
   // `makeManaged` (make mode and normal deploy saves only) leaves Make's own
   // .figma/make/ config out of that diff: createVersion carries Make's working
   // copy of it, and those callers never write it.
+  // A `resavePin` (deploy verify's guarded re-save) instead requires the pinned
+  // saved pointer, saved tree and sandbox head, working content equal to that
+  // tree (uninventoried paths: head equal to it), and Make's pending list to be
+  // exactly the expected paths, each at its planned hash.
   //
   // `plannedContent` (deploy) maps every planned path to the sha256 it must hold
   // (null for a delete). Make's pending list is never the proof of a path's

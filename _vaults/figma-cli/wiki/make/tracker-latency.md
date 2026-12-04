@@ -101,7 +101,7 @@ and continuous inventory churn. Six new regressions failed against the
 pre-fix client, including the immediate save and mid-inventory transition;
 the focused checks passed in that run (`tests/make-durable.test.js:1171`,
 `tests/make-project-client.test.js:231`). Existing deploy recovery tests still
-reject unrelated edits (`tests/make-deploy.test.js:1435`).
+reject unrelated edits (`tests/make-deploy.test.js:1442`).
 
 The first live run completed all 14 writes (`04`–`10` with save after each,
 then the same paths serially without saves), seven individual saves and one
