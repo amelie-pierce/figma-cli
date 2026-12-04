@@ -7,9 +7,9 @@ import { join } from 'node:path';
 import { gitBlobSha, gitTreeSha } from '../src/git-tree.js';
 import { batchBarred } from '../src/make-batch.js';
 import { MakeClient } from '../src/make-client.js';
-import { DEPLOY_IGNORE, classify, defaultReadBlob, deployDir, deployAbort, deployApply, deployPlan, deployResume, deployVerify, driftProblems, entryPlaceholder, ignoreMatcher, ignorePatterns, planDigest, readReceipt } from '../src/make-deploy.js';
+import { DEPLOY_IGNORE, requireMakeReady, classify, defaultReadBlob, deployDir, deployAbort, deployApply, deployPlan, deployResume, deployVerify, driftProblems, entryPlaceholder, ignoreMatcher, ignorePatterns, planDigest, readReceipt } from '../src/make-deploy.js';
 import { markerContent } from '../src/make-mode.js';
-import { PROJECT_MARKER } from '../src/make-project.js';
+import { isMakeManaged, PROJECT_MARKER } from '../src/make-project.js';
 import { defaultRun } from '../src/make-team.js';
 import { listMakeFiles } from '../src/make-tree.js';
 import { isUninventoried } from '../src/make-unread.js';
@@ -357,7 +357,7 @@ class FakeMake {
       const actual = [...new Set([...this.sandbox.keys(), ...this.working.keys()])]
         .filter(path => !this.sandbox.has(path) || !this.working.has(path) || !this.sandbox.get(path).equals(this.working.get(path))).sort();
       assert.deepEqual(actual, overrideMake.expectedDiff);
-    } else assert.deepEqual(this.changed(), [...expectedPaths].sort());
+    } else assert.deepEqual(this.changed().filter(path => !isMakeManaged(path)), [...expectedPaths].sort());
     if (this.hooks.save === 'refused') throw new Error('Make version or pending file set changed before createVersion.');
     if (this.hooks.save === 'uncertain-no-save') {
       const error = new Error('Make version outcome is uncertain.');
@@ -3420,4 +3420,33 @@ describe('make deploy batched writes', () => {
     assert.deepEqual(order(s.make).slice(-2).map(line => line.split(' ')[1]).sort(), entries);
     savedIs(s, { ...NEW, 'src/App.tsx': 'export const App = () => "v2";\n' });
   });
+});
+
+
+it('readiness ignores only Make-managed unsaved config', () => {
+  const entry = blob => ({ mode: '100644', blob });
+  const managed = '.figma/make/site.json';
+  const status = { persistence: { mode: 'git', hasBaseline: true, savedVersion: 'a'.repeat(40), pendingCount: 0, pendingPaths: [], isLoading: false, error: false },
+    treeSource: 'saved-version', makeFlat: new Map([[managed, entry('old')]]), workingFlat: new Map([[managed, entry('new')]]) };
+  assert.doesNotThrow(() => requireMakeReady(status, {}));
+  for (const path of ['src/other.ts', '.figma/make-other/site.json']) {
+    status.workingFlat.set(path, entry('new'));
+    assert.throws(() => requireMakeReady(status, {}), error => error.code === 'DEPLOY_MAKE_AHEAD' && error.message.includes(path) && !error.message.includes(managed));
+    status.workingFlat.delete(path);
+  }
+});
+
+
+it('deploy preserves Make-managed working config through a version without writing it', async t => {
+  const s = setup(t);
+  const path = '.figma/make/site.json';
+  s.make.saved.set(path, Buffer.from('{}\n'));
+  s.make.sandbox.set(path, Buffer.from('{}\n'));
+  s.make.working.set(path, Buffer.from('{"site":true}\n'));
+  landChange(s);
+  const plan = await deployPlan(s.make, s.opts, s.deps);
+  assert.equal(plan.files.some(file => file.path === path), false);
+  await deployApply(s.make, { ...s.opts, planPath: plan.planPath }, s.deps);
+  assert.equal(s.make.saved.get(path).toString(), '{"site":true}\n');
+  assert.equal(s.make.calls.some(([kind, target]) => ['write', 'delete'].includes(kind) && target === path), false);
 });

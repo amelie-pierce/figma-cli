@@ -14,7 +14,7 @@ import { importOrder } from './make-deploy-order.js';
 import { nextDeploySequence } from './make-deploy-runner.js';
 import { install as installProject } from './make-local.js';
 import { readRepoAccess } from './make-mode.js';
-import { detectMode, ghRunner, isRepoOnly, lfsMatcher, MAKE_MANAGED, parseMarker, PROJECT_EXCLUDES, PROJECT_MARKER, repoName } from './make-project.js';
+import { detectMode, ghRunner, isMakeManaged, isRepoOnly, lfsMatcher, parseMarker, PROJECT_EXCLUDES, PROJECT_MARKER, repoName } from './make-project.js';
 import { currentBranch, defaultRun, fetchMain, projectScripts, requireNoOperation, revOf, teamContext, TRUNK } from './make-team.js';
 
 // `make deploy`: a repo admin deploys GitHub main, from a local clone, into
@@ -124,7 +124,6 @@ const SHA = /^[a-f0-9]{40}$/;
 const matchesOrUnder = rules => path =>
   path.split('/').some((_, index, parts) => isIgnored(rules, parts.slice(0, index + 1).join('/'), index < parts.length - 1));
 const isHardExcluded = matchesOrUnder(parseIgnore(PROJECT_EXCLUDES.join('\n')));
-const isMakeManaged = matchesOrUnder(parseIgnore(MAKE_MANAGED.join('\n')));
 const alwaysExcluded = path => isHardExcluded(path) || isMakeManaged(path) || isRepoOnly(path) ||
   path === '.git' || path.startsWith('.git/') || path === 'node_modules' || path.startsWith('node_modules/');
 const protectedPath = (path, ignored, mainFlat) => alwaysExcluded(path) || ignored(path) ||
@@ -443,7 +442,7 @@ export function requireMakeReady(status, ui, mainFlat = new Map()) {
   if (status.treeSource !== 'saved-version') fail('Make\'s saved version was not readable as the deploy base.', 'DEPLOY_MAKE_STATE');
   if (status.history?.generationInProgress) fail('A Make AI generation is running. Nothing was deployed.', 'DEPLOY_MAKE_BUSY');
   const unsaved = contentDiff(status.workingFlat, status.makeFlat, notInventoried(status.workingFlat))
-    .filter(path => !(isLockfile(path) && status.workingFlat.get(path)?.blob === mainFlat.get(path)?.blob));
+    .filter(path => !isMakeManaged(path) && !(isLockfile(path) && status.workingFlat.get(path)?.blob === mainFlat.get(path)?.blob));
   if (unsaved.length) fail(`Make's working copy has unsaved edits in ${JSON.stringify(unsaved)}. Nothing was deployed.`, 'DEPLOY_MAKE_AHEAD');
   return state;
 }
@@ -850,7 +849,7 @@ function plannedState(receipt, status, plannedBytes) {
     ? [...new Set([...original.keys(), ...status.workingFlat.keys()])]
       .filter(path => !planned.has(path) && (status.workingSha256.get(path) ?? null) !== (original.get(path) ?? null) &&
         !(receipt.saveRefusals && (status.workingSha256.get(path) ?? null) === (saved.get(path) ?? null)))
-    : [...new Set([...contentDiff(status.workingFlat, status.makeFlat, notInventoried(status.workingFlat)), ...(state.pendingPaths || [])])].filter(path => !planned.has(path));
+    : [...new Set([...contentDiff(status.workingFlat, status.makeFlat, notInventoried(status.workingFlat)), ...(state.pendingPaths || [])])].filter(path => !planned.has(path) && !isMakeManaged(path));
   if (others.length) return { problem: `Make has unsaved changes outside the deploy ${JSON.stringify(others)}`, code: 'DEPLOY_MAKE_AHEAD' };
   const files = classify(receipt, status, plannedBytes);
   const odd = files.filter(file => file.state === 'other').map(file => file.path);

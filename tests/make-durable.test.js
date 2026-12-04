@@ -1719,3 +1719,16 @@ test('settling a checked status accepts an unlisted planned path only at its ver
   await assert.rejects(client.settleCheckedStatus(status, { plannedPaths: ['tsconfig.json'],
     verifiedContent: new Map([['tsconfig.json', hash('main')]]) }), { code: 'MAKE_TRACKER_CHANGED' });
 });
+
+
+test('checked save accepts Make-managed differences but refuses mixed unrelated edits', async () => {
+  const managed = '.figma/make/site.json';
+  const working = new Map([...markerWorking, [managed, { mode: '100644', blob: '8'.repeat(40) }]]);
+  const good = checkedClient({ before: savedStatus({ workingFlat: working }) });
+  const result = await good.client.saveCheckedVersion('Mode', ['.figma-cli/project.json']);
+  assert.deepEqual(result.changedFiles, ['.figma-cli/project.json']);
+  const other = checkedClient({ before: savedStatus({ workingFlat: new Map([...working, ['src/other.ts', { mode: '100644', blob: '9'.repeat(40) }]]) }) });
+  await assert.rejects(other.client.saveCheckedVersion('Mode', ['.figma-cli/project.json']),
+    error => error.message.includes('src/other.ts') && !error.message.includes(managed));
+  assert.equal(other.calls.some(call => call[0] === 'action'), false);
+});

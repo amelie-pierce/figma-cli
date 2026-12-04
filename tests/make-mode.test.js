@@ -348,3 +348,15 @@ test('team mode still refuses every other write; only make mode reaches Make', a
   assert.notEqual(mode.code, 'MAKE_TEAM_MODE');
   assert.deepEqual(mode.touched, ['projectStatus']);
 });
+
+
+test('mode ignores only Make-managed unsaved config', () => {
+  const managed = ['.figma/make/site.json', { mode: '100644', blob: blob(9) }];
+  const workingFlat = new Map([...base, managed]);
+  assert.equal(planModeChange({ action: 'team', fileKey: 'ExactKey', repo, status: status({ workingFlat }), vfsMarker: null }).write, true);
+  for (const extra of ['src/other.ts', '.figma/make-other/site.json']) {
+    const mixed = status({ workingFlat: new Map([...workingFlat, [extra, { mode: '100644', blob: blob(8) }]]) });
+    assert.throws(() => planModeChange({ action: 'team', fileKey: 'ExactKey', repo, status: mixed, vfsMarker: null }),
+      error => error.code === 'MAKE_MODE_OTHER_PENDING' && error.message.includes(extra) && !error.message.includes(managed[0]));
+  }
+});

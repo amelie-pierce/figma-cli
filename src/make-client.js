@@ -14,7 +14,7 @@ import { makePersistenceState, makeVersionHistory } from './make-persistence.js'
 import { compareVendor, digest, externalReceipt, sourcePath, vendorManifest, verifyGeneratedManifest } from './make-drift.js';
 import { makeDurablePageAction, requireFirstVersionPending, requireGitMode, requireExactPending, TREE_HIDDEN_ROOT_FILES, UNLISTED_PERSISTED_PATHS } from './make-durable.js';
 import { gitBlobSha, isIgnored, parseIgnore } from './git-tree.js';
-import { lfsMatcher, PROJECT_EXCLUDES, PROJECT_MARKER, treeOf, workingFlat } from './make-project.js';
+import { isMakeManaged, lfsMatcher, PROJECT_EXCLUDES, PROJECT_MARKER, treeOf, workingFlat } from './make-project.js';
 import { notInventoried } from './make-unread.js';
 import { SandboxGit } from './sandbox-git.js';
 import { READ_CONCURRENCY, mapLimit } from './lib/map-limit.js';
@@ -1598,8 +1598,10 @@ export class MakeClient {
     // A deploy save (listed or override) compares content, and skips paths the
     // working-copy inventory never reads (a tracked .npmrc).
     const deploySave = listed || !!overrideMake;
-    const unread = deploySave ? notInventoried(before.workingFlat) : () => false;
-    const changedFiles = requireFirstVersionPending(baseFlat, before.workingFlat, overrideMake?.expectedDiff || expectedPaths,
+    const notRead = deploySave ? notInventoried(before.workingFlat) : () => false;
+    const unread = path => isMakeManaged(path) || notRead(path);
+    const expectedDiff = overrideMake ? overrideMake.expectedDiff.filter(path => !isMakeManaged(path)) : expectedPaths;
+    const changedFiles = requireFirstVersionPending(baseFlat, before.workingFlat, expectedDiff,
       { contentOnly: deploySave, skip: unread });
     if (overrideMake && expectedPaths.some(path => !overrideMake.allowedPaths.includes(path))) {
       throw new Error('Override save paths differ from the reviewed receipt.');
