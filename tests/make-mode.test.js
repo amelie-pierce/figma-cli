@@ -236,6 +236,20 @@ test('a failed save after the write says how to finish it', async t => {
     new RegExp(`written but unsaved; run make mode team again with --first-version --since ${head}`));
 });
 
+test('a created mode version still writes a receipt when the save check fails', async t => {
+  const home = temp(t);
+  const { client } = fakeClient({ statuses: [status()], vfs: [null] });
+  client.saveCheckedVersion = async () => {
+    const error = new Error('saved content differs');
+    error.version = { versionId: 'created-id', versionNumber: 8, gitSha: next, previousGitSha: saved };
+    throw error;
+  };
+  const error = await runModeChange(client, { action: 'team', repo }, { gh: gh(), home }).catch(cause => cause);
+  assert.equal(error.message, 'saved content differs');
+  const receipt = JSON.parse(readFileSync(error.receiptPath, 'utf8'));
+  assert.deepEqual([receipt.version.id, receipt.version.gitSha, receipt.verification], ['created-id', next, 'failed']);
+});
+
 test('solo without a readable repo in the marker checks admin rights on the local link', async t => {
   const home = temp(t);
   const broken = Buffer.from('{');

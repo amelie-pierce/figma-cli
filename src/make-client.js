@@ -17,6 +17,7 @@ import { gitBlobSha, isIgnored, parseIgnore } from './git-tree.js';
 import { isMakeManaged, lfsMatcher, PROJECT_EXCLUDES, PROJECT_MARKER, treeOf, workingFlat } from './make-project.js';
 import { notInventoried, unreadDiffer } from './make-unread.js';
 import { SandboxGit } from './sandbox-git.js';
+import { savedBaseline, savedCheckpointAdds } from './make-checkpoint.js';
 import { READ_CONCURRENCY, mapLimit } from './lib/map-limit.js';
 import { MAX_BATCH_BYTES, MAX_BATCH_FILES, batchBarred } from './make-batch.js';
 
@@ -121,8 +122,9 @@ function listedPendingOf(status, overrideMake, plannedPaths = []) {
   const listed = path => !treeHidden(path) || (planned.has(path) && path.includes('/') &&
     path.split('/').slice(0, -1).every(part => !part.startsWith('.')));
   if (status.treeSource === 'saved-version') {
-    return [...new Set([...status.makeFlat.keys(), ...status.workingFlat.keys()])]
-      .filter(path => listed(path) && status.makeFlat.get(path)?.blob !== status.workingFlat.get(path)?.blob);
+    const savedAdds = savedCheckpointAdds(status);
+    return [...new Set([...status.makeFlat.keys(), ...status.workingFlat.keys(), ...savedAdds])]
+      .filter(path => listed(path) && (status.makeFlat.get(path)?.blob !== status.workingFlat.get(path)?.blob || savedAdds.has(path)));
   }
   if (!overrideMake?.savedFiles || !status.persistence.hasBaseline) return null;
   const saved = new Map(overrideMake.savedFiles.map(item => [item.path, item]));
@@ -1598,7 +1600,9 @@ export class MakeClient {
     if (firstVersion && before.treeSource !== 'sandbox-head') throw new Error('Make sandbox HEAD was not the comparison base; first version refused.');
     if (!firstVersion && !overrideMake) {
       if (before.treeSource !== 'saved-version') throw new Error('Make saved version was not the comparison base; version refused.');
-      const others = listed ? state.pendingPaths.filter(path => !expectedPaths.includes(path)) : state.pendingPaths;
+      const savedAdds = savedCheckpointAdds(before);
+      const others = (listed ? state.pendingPaths.filter(path => !expectedPaths.includes(path)) : state.pendingPaths)
+        .filter(path => !savedAdds.has(path));
       if (others.length) {
         throw new Error(`Make lists other pending changes; expected ${listed ? 'only the expected paths' : 'none'}, found ${JSON.stringify(others)}.`);
       }
@@ -1620,7 +1624,7 @@ export class MakeClient {
     const notRead = deploySave ? notInventoried(before.workingFlat) : () => false;
     const unread = makeManaged ? path => isMakeManaged(path) || notRead(path) : notRead;
     const changedFiles = requireFirstVersionPending(baseFlat, before.workingFlat, overrideMake?.expectedDiff || (resavePin ? [] : expectedPaths),
-      { contentOnly: deploySave, skip: unread });
+      { contentOnly: deploySave || makeManaged, skip: unread });
     if (overrideMake && expectedPaths.some(path => !overrideMake.allowedPaths.includes(path))) {
       throw new Error('Override save paths differ from the reviewed receipt.');
     }
@@ -1658,7 +1662,7 @@ export class MakeClient {
         for (;;) {
           const after = (await this._driftState(deadline)).state;
           if (after?.mode === 'git' && after.hasBaseline && !after.isLoading && !after.error &&
-              after.savedVersion === saved.gitSha && after.pendingCount === 0) return;
+              after.savedVersion === saved.gitSha) return;
           await this._bounded(() => new Promise(resolve => setTimeout(resolve, 100)), deadline);
         }
       });
@@ -1666,20 +1670,23 @@ export class MakeClient {
       if (after.treeSource !== 'saved-version' || after.persistence?.savedVersion !== saved.gitSha) {
         throw new Error('the saved version is not the baseline Make reports');
       }
+      const baseline = savedBaseline(after);
+      if (!baseline.ok) throw Object.assign(new Error(baseline.reason), { code: baseline.code });
       // A deploy compares content: listing exposes no file mode, so a file
       // Make rewrote itself (its own reinstall of pnpm-lock.yaml) can keep
       // 100755 where the working tree guessed 100644 (scratch, 2026-10-15).
       const contentDiffers = (a, b) => [...new Set([...a.keys(), ...b.keys()])].filter(path => !unread(path) && a.get(path)?.blob !== b.get(path)?.blob);
-      const differs = deploySave
+      const differs = deploySave || makeManaged
         ? contentDiffers(after.makeFlat, before.workingFlat).length || contentDiffers(after.workingFlat, after.makeFlat).length
         : after.makeTree !== before.workingTree || after.workingTree !== after.makeTree;
       if (differs) throw new Error(`saved tree ${after.makeTree} differs from the checked working tree ${before.workingTree}`);
       const modeOnly = listed ? [...after.makeFlat].filter(([path, entry]) => before.workingFlat.get(path)?.mode !== entry.mode).map(([path]) => path).sort() : [];
       return { ...saved, tree: after.makeTree, ...(modeOnly.length ? { modeOnly } : {}),
-        verification: `${firstVersion ? 'first-version' : 'saved-version'}-clean-baseline; saved-${listed || overrideMake ? 'content' : 'tree'}-matched` };
+        verification: `${firstVersion ? 'first-version' : 'saved-version'}-clean-baseline; saved-${listed || overrideMake || makeManaged ? 'content' : 'tree'}-matched` };
     } catch (cause) {
       const error = new Error(`Make version ${saved.versionNumber} (${saved.gitSha}) was created but its baseline or tree was not verified: ${cause.message}. Do not retry the save.`);
       error.version = saved;
+      if (cause.code) error.code = cause.code;
       throw error;
     }
   }
@@ -1990,6 +1997,7 @@ export class MakeClient {
       try {
         const reader = this._sandboxGit(bridge);
         const head = await reader.head();
+        const headRef = await reader.headRef();
         const savedPointer = /^[a-f0-9]{40}$/.test(state?.savedVersion || '') ? state.savedVersion : null;
         const saved = state?.hasBaseline ? savedPointer : null;
         let savedPointerTree = null;
@@ -2022,8 +2030,20 @@ export class MakeClient {
         const after = (await this._driftState(deadline)).state;
         if (JSON.stringify(after) !== JSON.stringify(state)) throw inventoryChanged('Make state changed while reading its git objects.', state, after);
         const headFlat = savedTree && saved !== head ? await reader.flatten(await reader.commitTree(head)) : flat;
-        return { state, history, head, tree, flat, headFlat, treeSource: savedTree ? 'saved-version' : 'sandbox-head',
-          savedMissing, exclude, savedSha256, savedBlobs };
+        const checkpoint = savedTree ? await reader.checkpoint(saved) : null;
+        const checkpointAddedSha256 = new Map();
+        if (checkpoint?.sourceCommit === head && headRef === 'ref: refs/heads/main') {
+          const added = (Array.isArray(state.pendingPaths) ? state.pendingPaths : []).filter(path => flat.has(path) && !headFlat.has(path))
+            .map(path => [path, flat.get(path)]);
+          const hashes = await mapLimit(added, READ_CONCURRENCY, async ([, entry]) => {
+            const blob = await reader.object(entry.blob);
+            if (blob.type !== 'blob') throw new Error('Saved Make checkpoint addition is not a blob.');
+            return digest(blob.content);
+          });
+          added.forEach(([path], index) => checkpointAddedSha256.set(path, hashes[index]));
+        }
+        return { state, history, head, headRef, checkpoint, checkpointAddedSha256, tree, flat, headFlat,
+          treeSource: savedTree ? 'saved-version' : 'sandbox-head', savedMissing, exclude, savedSha256, savedBlobs };
       } finally { await bridge.dispose(); }
     });
     const scan = await this.inventoryProject({ includeBytes: path => path === PROJECT_MARKER || path === '.gitattributes', classifyText,
@@ -2032,7 +2052,9 @@ export class MakeClient {
     const isLfs = lfsMatcher(scan.contents.get('.gitattributes')?.toString('utf8'));
     const working = workingFlat(scan.inventory, git.flat);
     const lfsPaths = [...new Set([...scan.inventory.keys(), ...git.flat.keys()])].filter(isLfs).sort();
-    return { persistence: scan.state, history: git.history, head: git.head, makeTree: git.tree, treeSource: git.treeSource,
+    return { persistence: scan.state, history: git.history, head: git.head, headRef: git.headRef,
+      checkpoint: git.checkpoint, checkpointAddedSha256: git.checkpointAddedSha256,
+      makeTree: git.tree, treeSource: git.treeSource,
       savedMissing: git.savedMissing,
       makeFlat: git.flat, headFlat: git.headFlat, workingFlat: working, workingTree: treeOf(working), fileCount: scan.inventory.size,
       workingSha256: new Map([...scan.inventory].map(([path, file]) => [path, file.sha256])),

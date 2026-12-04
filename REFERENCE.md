@@ -387,9 +387,10 @@ marker, and it skips the write gate for that one path:
   SHA-256 check. Each saves the change as its own Make version
   (`figma-cli: team mode on (<repo>)` / `figma-cli: team mode off`).
 - Make does not list paths under `.figma-cli/` as pending, so the save is checked
-  as a tree: the working copy may differ from the saved version only in the
+  by file content: the working copy may differ from the saved version only in the
   marker and Make-managed `.figma/make/` config, Make may list nothing pending,
-  and the saved tree must equal the working tree that check read. `--first-version` does the same for a
+  and saved content must equal the working content that check read, even when
+  Make records a different file mode. `--first-version` does the same for a
   never-saved file against the sandbox head it reads itself before writing the
   marker, so no `--since` is needed. Only a marker already in the working copy
   but written outside `make mode` needs `--since <sha>`: the sandbox head
@@ -399,6 +400,8 @@ marker, and it skips the write gate for that one path:
 - It then reloads only that Make tab and checks that Make reports the new
   version as a clean baseline, and that the saved tree, the sandbox and the
   client VFS all hold exactly the new marker (or none).
+- If Make creates the version but the baseline or content check fails, a local
+  mode receipt records that version and the failure for recovery.
 - It refuses other listed pending paths or unsaved paths outside `.figma/make/`
   (`MAKE_MODE_OTHER_PENDING`), a marker naming another file or repo (`MAKE_MODE_MISMATCH`), an unusable marker
   on `team` (`MAKE_MARKER_INVALID`), and no-ops (`MAKE_MODE_UNCHANGED`). A marker
@@ -565,9 +568,15 @@ Normal deploy guards, each refusing with nothing written:
 - `make install`'s checks and `pnpm install --frozen-lockfile --ignore-scripts`
   pass (`DEPLOY_INSTALL_FAILED`; a `@make-kits/*` dependency refuses here), the
   `build` script passes (`DEPLOY_BUILD_FAILED`) and leaves no file git sees;
-- Make is idle, in git mode with a saved version, with nothing pending, no
-  unsaved paths outside Make-managed `.figma/make/` and no AI generation running
-  (`DEPLOY_MAKE_BUSY`, `DEPLOY_MAKE_STATE`, `DEPLOY_MAKE_AHEAD`);
+- Make is idle, in git mode with a saved version, with no unsaved paths outside
+  Make-managed `.figma/make/` and no AI generation running. Since the Make
+  checkpoint change observed between 2026-11-26 and 2026-12-02, saved additions
+  may remain listed as pending and sandbox HEAD may stay at the saved commit's
+  `sourceCommit`. Those paths are accepted only when their working SHA-256
+  matches the saved blob, HEAD points to `refs/heads/main` at `sourceCommit`,
+  and the saved commit has valid `Figma-Checkpoint-Metadata`. Missing metadata,
+  changed content and unrelated pending paths refuse the deploy
+  (`DEPLOY_MAKE_BUSY`, `DEPLOY_MAKE_STATE`, `DEPLOY_CHECKPOINT_METADATA`, `DEPLOY_MAKE_AHEAD`);
 - Make's saved tree equals the tree of the newest `make-deploy/<n>` tag's
   commit (`DEPLOY_MAKE_AHEAD`: Make was edited outside deploys; bring the edits
   into `main` first with the coming `make rescue` step). A tag receipt naming a
@@ -711,19 +720,19 @@ Recovery:
 | Stopped at | `stage` | Run |
 |---|---|---|
 | A write, before any save (`DEPLOY_WRITE_FAILED`) | `writing` / `written` | `--resume` writes the remaining paths and saves; each planned path must hold its before or after content and nothing else may be unsaved; a planned dependency file Make's install regenerated, and a lockfile already holding main's content, is written again through the client. `--abort` restores the written paths from backups, with dependency files last. A planned UTF-8 file that Make's code editor wrote back with only CRLF turned into LF counts as the deploy's own write: `--resume` writes main's exact bytes again, and `--abort` restores it when the clone (`--dir`, default the current folder) supplies main's bytes; any other difference, including a trailing newline, still stops. It waits for Make's install after each dependency change, rechecks planned paths, and keeps the restored list across retries. For a normal deploy, it finishes when the working copy has no unsaved content outside `.figma/make/` and never-read paths, by the same rule as readiness; when only a lockfile without an original backup still differs, it names that path with its hashes and stops: the receipt has no backup of it, so let Make finish its install from the restored `package.json`, check `make status`, and if the lockfile still differs restore the saved version from Make's version history (never hand-edit the lockfile), then run `--abort` once more to close the receipt. |
-| createVersion ran but was not confirmed (`DEPLOY_SAVE_UNCERTAIN`) | `save-uncertain` / `saved-unverified` | `--verify` only; the save is never retried. After a guarded re-save, `--verify` only rechecks Make, as described below |
+| createVersion ran but was not confirmed (`DEPLOY_SAVE_UNCERTAIN`) | `save-uncertain` / `saved-unverified` | `--verify` only; the save is never retried. An older attempted guarded re-save receipt is also rechecked read-only |
 | Saved, but the drift check could not read Make (`DEPLOY_DRIFT`) | `saved` | `--verify`; if Make has moved past the saved version, it records `saved-drift` |
-| Saved, but Make does not equal `main` (`DEPLOY_DRIFT`) | `saved-drift` | Inspect the listed paths; for an override receipt, `--verify` may perform the guarded re-save described below, otherwise the next dry run plans from this version or refuses if Make moved past it |
+| Saved, but Make does not equal `main` (`DEPLOY_DRIFT`) | `saved-drift` | Inspect the listed paths; the next dry run plans from this version or refuses if Make moved past it. `--verify` does not start another save |
 | Tag number taken after the save | `tag-clash` | A new dry run plans from this version |
-| Tag push failed | `tag-pending` | `--verify` may push it when Make changed since the save, provided sandbox head equals the saved pointer; otherwise it fails and the receipt stays at `tag-pending`, so a later `--verify` pushes the tag once head is back at the saved pointer (for example after Make's edits are saved) |
+| Tag push failed | `tag-pending` | `--verify` may push it when Make changed since the save, provided the saved baseline still passes the checkpoint or legacy head check; otherwise it fails and the receipt stays at `tag-pending` |
 
 `--verify` reloads the Make tab, requires Make's saved version and tree to be the
-deploy's with nothing pending and the sandbox head at the saved pointer, adopts
+deploy's with a valid saved baseline, adopts
 the version an unconfirmed save created, pushes a missing tag and marks the
 receipt `fresh-sandbox-verified`. A warm match right after the save is not proof
 that the version persists.
 
-A `saved-drift` verify of an override receipt can perform one guarded re-save of pending planned additions when the saved pointer and tree match the receipt, the served content equals the saved content (apart from paths the inventory never reads, whose sandbox-head copies must equal the saved ones), deployed content matches, and all pending hashes match the plan. When it records `saved-drift` with such additions pending, verify says that running `--verify` again performs the re-save. The receipt records the attempt (stage `save-uncertain`) before the save, and any version Make returns right after it. A save Make refused before creating a version returns the receipt to `saved-drift` with nothing saved. Otherwise verify reloads Make and adopts the new version only when Make's saved pointer is the recorded version, or, when none was recorded, a direct successor of the previous version, holding the previous saved tree and main's content with nothing pending and the sandbox head at the pointer; then it pushes the tag. If not, it names the state and stops with `DEPLOY_SAVE_UNCERTAIN`; a later `--verify` repeats only this read-only check and never saves again.
+`--verify` no longer initiates a re-save to clear checkpoint additions: Make lists them again after each sandbox start. It remains able to inspect a receipt from an earlier attempted guarded re-save and adopt it only when the saved pointer, saved tree, deployed content and baseline checks pass. It never repeats that write.
 
 **Guarded current-main override.** `--override-make` plans against Make's served
 working tree, even if its saved-version tracker is in error or Make contains
@@ -760,10 +769,10 @@ one `--resume RECEIPT` after reload or `--abort RECEIPT` is available. A created
 version whose tracker did not recover reports `DEPLOY_SAVE_UNCERTAIN` and permits
 `--verify` only. A createVersion call with an unknown outcome remains verify-only
 even if a reload shows the old pointer. Override apply never pushes the deploy tag. `--verify RECEIPT`
-reloads Make and requires a clean tracker, zero pending paths, matching saved
-pointer and sandbox head, and main-equal content apart from explicitly kept
+reloads Make and requires a valid saved baseline (including verified checkpoint
+additions when present) and main-equal content apart from explicitly kept
 Make-only files before pushing the tag. A mismatch records `saved-drift` with
-no tag. A later verify may perform the guarded re-save described above.
+no tag. A later verify only rechecks the saved state.
 
 The project inventory never reads `.npmrc` or `.figma/design-context/`, even
 when Make's saved tree tracks them, so deploy comparisons of the working copy

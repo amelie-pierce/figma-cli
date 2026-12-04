@@ -12,6 +12,20 @@ const SHA = /^[a-f0-9]{40}$/;
 const TYPES = { 1: 'commit', 2: 'tree', 3: 'blob', 4: 'tag' };
 const MAX_PACK_BYTES = 64 * 1024 * 1024;
 
+// A Make checkpoint is a server-side commit whose sandbox is reset to this
+// source commit on startup. Absence is distinct from malformed metadata.
+export function checkpointMetadata(content) {
+  const message = content.toString('utf8').split('\n\n').slice(1).join('\n\n');
+  const marker = 'Figma-Checkpoint-Metadata:\n';
+  const at = message.indexOf(marker);
+  if (at < 0) return null;
+  try {
+    const data = JSON.parse(message.slice(at + marker.length).trim());
+    if (data?.activeRef !== 'refs/heads/main' || !SHA.test(data.sourceCommit || '')) return { error: 'invalid checkpoint activeRef or sourceCommit' };
+    return { activeRef: data.activeRef, sourceCommit: data.sourceCommit };
+  } catch { return { error: 'malformed Figma-Checkpoint-Metadata JSON' }; }
+}
+
 function verified(sha, type, content) {
   const actual = createHash('sha1').update(`${type} ${content.length}\0`).update(content).digest('hex');
   if (actual !== sha) throw new Error(`Make sandbox git object ${sha} failed its hash check.`);
@@ -165,6 +179,16 @@ export class SandboxGit {
     const tree = /^tree ([a-f0-9]{40})\n/.exec(content.toString('utf8'))?.[1];
     if (!tree) throw new Error(`Make sandbox commit ${sha} has no tree.`);
     return tree;
+  }
+
+  async checkpoint(sha) {
+    const { type, content } = await this.object(sha);
+    if (type !== 'commit') throw new Error(`Make sandbox object ${sha} is not a commit.`);
+    return checkpointMetadata(content);
+  }
+
+  async headRef() {
+    return (await this.readFile('HEAD'))?.toString('utf8').trim() ?? null;
   }
 
   // Flatten a tree into path → { mode, blob }, recursing into subtrees. The

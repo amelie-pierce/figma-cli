@@ -99,7 +99,8 @@ function statusClient(options) {
   made.gitReads = 0;
   made.c._sandboxGit = () => {
     made.gitReads++;
-    return { head: async () => 'b'.repeat(40), commitTree: async () => 'c'.repeat(40), flatten: async () => new Map(), readFile: async () => null };
+    return { head: async () => 'b'.repeat(40), headRef: async () => 'ref: refs/heads/main', checkpoint: async () => null,
+      commitTree: async () => 'c'.repeat(40), flatten: async () => new Map(), readFile: async () => null };
   };
   return made;
 }

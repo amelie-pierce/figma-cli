@@ -1,0 +1,54 @@
+[
+  {
+    "fileKey": "PVclzNIgVcxfFGbCuZ8YDF",
+    "head": "cea36fa1d2696deb0eea7cf0df7c205c578062ae",
+    "headRef": "ref: refs/heads/main",
+    "savedVersion": "f482407fc9d446eeedcad67fe169b684b1de7259",
+    "pendingPaths": [],
+    "savedMessage": "fs write: E4SWM1rKOSVn9X5M\n\nFigma-Checkpoint-Metadata:\n{\n  \"version\": 1,\n  \"activeRef\": \"refs/heads/main\",\n  \"sourceCommit\": \"cea36fa1d2696deb0eea7cf0df7c205c578062ae\",\n  \"branches\": {\n    \"refs/heads/main\": {\n      \"upstream\": null\n    }\n  }\n}"
+  },
+  {
+    "fileKey": "YBej9OBlqmwTX236XolhZj",
+    "head": "a60cccd6564096d6ba1366228920e6fe4feb6048",
+    "headRef": "ref: refs/heads/main",
+    "savedVersion": "8c011ca85d6764e7e47549025c63500ed290910f",
+    "pendingPaths": [
+      "src/pages/data-config/testingLocations.ts",
+      "src/pages/details/SchedulingTab.tsx",
+      "src/pages/details/TestActualsModal.tsx",
+      "src/pages/details/actualFields.ts",
+      "src/pages/details/scheduling.scss",
+      "src/pages/details/schedulingPlanModel.ts",
+      "src/pages/details/schedulingSampleTests.ts",
+      "src/pages/scheduling/dayList.ts",
+      "src/pages/scheduling/dayOrderStore.ts",
+      "src/pages/scheduling/monthLayout.ts",
+      "src/pages/scheduling/partSpans.ts",
+      "src/pages/scheduling/planStore.ts",
+      "src/pages/scheduling/stagingSample.ts",
+      "src/pages/scheduling/testDatesStore.ts",
+      "src/pages/scheduling/workingDays.ts",
+      "src/shell/account.ts"
+    ],
+    "savedMessage": "fs write: zWZn3CkTNRpxzIFS\n\nFigma-Checkpoint-Metadata:\n{\n  \"version\": 1,\n  \"activeRef\": \"refs/heads/main\",\n  \"sourceCommit\": \"a60cccd6564096d6ba1366228920e6fe4feb6048\",\n  \"branches\": {\n    \"refs/heads/main\": {\n      \"upstream\": null\n    }\n  }\n}"
+  },
+  {
+    "fileKey": "uCkFhsFpF6nm2UQtZn2YKW",
+    "head": "0319f6afb352b6da217e89dab4d898c3fcbb7fbc",
+    "headRef": "ref: refs/heads/main",
+    "savedVersion": "85438ae84e1bacb72c86181298ff539f603269b0",
+    "pendingPaths": [
+      "src/assets/sst-logo.svg",
+      "src/components/AnalysisSidebar.tsx",
+      "src/components/AppDialogs.tsx",
+      "src/components/JobSummaryPanel.tsx",
+      "src/components/ResultsMaterialsPanel.tsx",
+      "src/components/SstHangerSelectorTab.tsx",
+      "src/components/StatusFooter.tsx",
+      "src/components/TopMenubar.tsx",
+      "src/components/TrussDiagramsPanel.tsx",
+      "src/data/trussData.ts"
+    ],
+    "savedMessage": "fs write: uUjG35dpUPSpyQc6\n\nFigma-Checkpoint-Metadata:\n{\n  \"version\": 1,\n  \"activeRef\": \"refs/heads/main\",\n  \"sourceCommit\": \"0319f6afb352b6da217e89dab4d898c3fcbb7fbc\",\n  \"branches\": {\n    \"refs/heads/main\": {\n      \"upstream\": null\n    }\n  }\n}"
+  }
+]
