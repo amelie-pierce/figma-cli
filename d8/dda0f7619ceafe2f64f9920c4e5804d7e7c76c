@@ -1,0 +1,41 @@
+src/make-client.js
+  s_273d4888efdc19::t_fad5a4bf75e96b 18,20,1541-1542,1567,1573,1610-1611,1645-1649,1651-1662,1665,1673,1679,2028,2039
+src/make-deploy.js
+  s_273d4888efdc19::t_9e85ce6b0ffd8b 12,1709
+  s_273d4888efdc19::t_d243a952b98a7c 9,579,872-883,914,1039
+tests/make-checkpoint.test.js
+  s_273d4888efdc19::t_dc52e82c1bdabd 23,39,42,61-63,76-77
+src/make-checkpoint.js
+  s_273d4888efdc19::t_8a019f14dcd205 7-10,35-40,47-49
+tests/make-durable.test.js
+  s_273d4888efdc19::t_f0ec50b49de569 4,1403,1421
+  s_273d4888efdc19::t_5bc4a1b5e4800e 938-983
+  s_273d4888efdc19::t_a9fcf32f455c55 993-1005
+_vaults/figma-cli/wiki/make/deploy.md
+  s_273d4888efdc19::t_9a3be9ce88292c 28,185
+src/make-durable.js
+  s_273d4888efdc19::t_be25e3ad1ababd 129-131
+_vaults/figma-cli/wiki/make/status.md
+  s_273d4888efdc19::t_5e72320587efd8 9
+REFERENCE.md
+  s_273d4888efdc19::t_22475c531a33ed 242-245,392-394,574
+tests/make-deploy.test.js
+  s_273d4888efdc19::t_71a1b84f6f28ad 2269,2273,3564,3570,3573-3588
+  s_273d4888efdc19::t_ec7c9982fbd6bf 180
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d8dda0f7619ceafe2f64f9920c4e5804d7e7c76c",
+  "prompts": {},
+  "sessions": {
+    "s_273d4888efdc19": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fd5-0c4b-73d3-b74e-5da177e7eb91",
+        "model": "gpt-6-sol"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    }
+  }
+}
