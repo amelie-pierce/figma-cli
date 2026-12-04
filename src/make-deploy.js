@@ -1867,7 +1867,12 @@ export async function deployVerify(client, { dir, receiptPath } = {}, deps = {})
   if (problems.length && receipt.outcome === 'ok') {
     fail(`Make no longer holds this deploy after a fresh reload: ${problems.join('; ')}. A later deploy or a Make edit changed it.`, 'DEPLOY_VERIFY_FAILED');
   }
-  if (problems.length && receipt.stage === 'tag-pending' && receipt.mode !== 'override-make' && state?.savedVersion === status.head) {
+  if (problems.length && receipt.stage === 'tag-pending' && receipt.mode !== 'override-make') {
+    if (state?.savedVersion !== status.head) {
+      fail(`${receipt.tag.name} was not pushed: after a fresh reload ${problems.join('; ')}. The receipt stays at tag-pending; ` +
+        `run ${recovery(receipt)} again once Make's sandbox head is back at its saved pointer (after its edits are saved).`, 'DEPLOY_VERIFY_FAILED',
+      { receiptPath: receipt.receiptPath });
+    }
     await requireAdmin(receipt.repo, deps.gh);
     await tagAndFinish(ctx, receipt, deps.home, deps.progress);
     return result(receipt, `Pushed ${receipt.tag.name}: Make version ${receipt.makeAfter.versionNumber ?? short(receipt.makeAfter.versionGitSha)} matched main ` +

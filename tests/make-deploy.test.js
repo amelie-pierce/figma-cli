@@ -2216,7 +2216,8 @@ describe('make deploy recovery', () => {
     await refuses(deployPlan(s.make, s.opts, s.deps), 'DEPLOY_MAKE_AHEAD', /make rescue/);
   });
 
-  it('verify does not push a pending tag while the sandbox head is behind the saved pointer', async t => {
+  // A normal deploy whose tag push failed once: its receipt is at tag-pending.
+  const tagPending = async t => {
     const s = setup(t);
     landChange(s);
     const plan = await deployPlan(s.make, s.opts, s.deps);
@@ -2230,13 +2231,40 @@ describe('make deploy recovery', () => {
       receiptPath = error.receiptPath;
       return error.code === 'DEPLOY_TAG_FAILED';
     });
+    assert.equal(readReceipt(receiptPath).stage, 'tag-pending');
+    return { s, receiptPath, verify: () => deployVerify(s.make, { ...s.opts, receiptPath }, s.deps) };
+  };
+
+  it('verify keeps a pending tag while the sandbox head is behind the saved pointer, then pushes it once head is back', async t => {
+    const { s, receiptPath, verify } = await tagPending(t);
     const deployed = s.make.savedVersion;
     s.make.working.set('src/main.tsx', Buffer.from('a designer edit\n'));
     s.make.commitVersion();
+    const saved = s.make.savedVersion;
     s.make.head = deployed;
-    await refuses(deployVerify(s.make, { ...s.opts, receiptPath }, s.deps), 'DEPLOY_VERIFY_FAILED', /head is not its saved pointer/);
-    assert.equal(readReceipt(receiptPath).stage, 'saved-drift');
+    await refuses(verify(), 'DEPLOY_VERIFY_FAILED', /head is not its saved pointer.*stays at tag-pending/);
+    assert.equal(readReceipt(receiptPath).stage, 'tag-pending');
     assert.deepEqual(s.p.tags(), []);
+    s.make.head = saved;
+    assert.equal((await verify()).stage, 'deployed');
+    assert.deepEqual(s.p.tags(), ['make-deploy/0']);
+  });
+
+  it('verify keeps a pending tag through an unsaved Make edit and pushes it after the edit is saved', async t => {
+    const { s, receiptPath, verify } = await tagPending(t);
+    const reload = s.make.reloadPage.bind(s.make);
+    // As live, Make's sandbox commits an unsaved write, so the edit survives the reload with head ahead of the saved pointer.
+    s.make.reloadPage = async () => { s.make.calls.push(['reload']); return { reloaded: true }; };
+    s.make.working.set('src/main.tsx', Buffer.from('an unsaved designer edit\n'));
+    s.make.head = 'e'.repeat(40);
+    await refuses(verify(), 'DEPLOY_VERIFY_FAILED', /head is not its saved pointer.*stays at tag-pending/);
+    assert.equal(readReceipt(receiptPath).stage, 'tag-pending');
+    assert.deepEqual(s.p.tags(), []);
+    s.make.commitVersion();
+    s.make.reloadPage = reload;
+    const verified = await verify();
+    assert.equal(verified.stage, 'deployed');
+    assert.deepEqual(s.p.tags(), ['make-deploy/0']);
   });
 
   it('treats its own tag as pushed when the push reported failure after GitHub took it', async t => {

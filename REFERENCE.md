@@ -715,7 +715,7 @@ Recovery:
 | Saved, but the drift check could not read Make (`DEPLOY_DRIFT`) | `saved` | `--verify`; if Make has moved past the saved version, it records `saved-drift` |
 | Saved, but Make does not equal `main` (`DEPLOY_DRIFT`) | `saved-drift` | Inspect the listed paths; for an override receipt, `--verify` may perform the guarded re-save described below, otherwise the next dry run plans from this version or refuses if Make moved past it |
 | Tag number taken after the save | `tag-clash` | A new dry run plans from this version |
-| Tag push failed | `tag-pending` | `--verify` may push it when Make changed since the save, provided sandbox head still equals the saved pointer |
+| Tag push failed | `tag-pending` | `--verify` may push it when Make changed since the save, provided sandbox head equals the saved pointer; otherwise it fails and the receipt stays at `tag-pending`, so a later `--verify` pushes the tag once head is back at the saved pointer (for example after Make's edits are saved) |
 
 `--verify` reloads the Make tab, requires Make's saved version and tree to be the
 deploy's with nothing pending, adopts the version an unconfirmed save created,
