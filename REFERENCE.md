@@ -388,8 +388,8 @@ marker, and it skips the write gate for that one path:
   (`figma-cli: team mode on (<repo>)` / `figma-cli: team mode off`).
 - Make does not list paths under `.figma-cli/` as pending, so the save is checked
   as a tree: the working copy may differ from the saved version only in the
-  marker and Make-managed `.figma/make/` config, Make may list nothing pending, and the saved tree must equal the
-  working tree that check read. `--first-version` does the same for a
+  marker and Make-managed `.figma/make/` config, Make may list nothing pending,
+  and the saved tree must equal the working tree that check read. `--first-version` does the same for a
   never-saved file against the sandbox head it reads itself before writing the
   marker, so no `--since` is needed. Only a marker already in the working copy
   but written outside `make mode` needs `--since <sha>`: the sandbox head
@@ -399,8 +399,8 @@ marker, and it skips the write gate for that one path:
 - It then reloads only that Make tab and checks that Make reports the new
   version as a clean baseline, and that the saved tree, the sandbox and the
   client VFS all hold exactly the new marker (or none).
-- It refuses other listed pending paths or unsaved paths outside `.figma/make/` (`MAKE_MODE_OTHER_PENDING`), a
-  marker naming another file or repo (`MAKE_MODE_MISMATCH`), an unusable marker
+- It refuses other listed pending paths or unsaved paths outside `.figma/make/`
+  (`MAKE_MODE_OTHER_PENDING`), a marker naming another file or repo (`MAKE_MODE_MISMATCH`), an unusable marker
   on `team` (`MAKE_MARKER_INVALID`), and no-ops (`MAKE_MODE_UNCHANGED`). A marker
   written or removed but never saved is saved rather than refused; an unsaved
   removal needs the locally recorded repo link for its admin check.
@@ -565,9 +565,9 @@ Normal deploy guards, each refusing with nothing written:
 - `make install`'s checks and `pnpm install --frozen-lockfile --ignore-scripts`
   pass (`DEPLOY_INSTALL_FAILED`; a `@make-kits/*` dependency refuses here), the
   `build` script passes (`DEPLOY_BUILD_FAILED`) and leaves no file git sees;
-- Make is idle, in git mode with a saved version, with nothing pending and no unsaved paths outside Make-managed `.figma/make/`
-  and no AI generation running (`DEPLOY_MAKE_BUSY`, `DEPLOY_MAKE_STATE`,
-  `DEPLOY_MAKE_AHEAD`);
+- Make is idle, in git mode with a saved version, with nothing pending, no
+  unsaved paths outside Make-managed `.figma/make/` and no AI generation running
+  (`DEPLOY_MAKE_BUSY`, `DEPLOY_MAKE_STATE`, `DEPLOY_MAKE_AHEAD`);
 - Make's saved tree equals the tree of the newest `make-deploy/<n>` tag's
   commit (`DEPLOY_MAKE_AHEAD`: Make was edited outside deploys; bring the edits
   into `main` first with the coming `make rescue` step). A tag receipt naming a
@@ -575,7 +575,10 @@ Normal deploy guards, each refusing with nothing written:
   Make's saved tree. No earlier deploy of the file may be unfinished
   (`DEPLOY_UNFINISHED` names the recovery command).
 
-Mode changes and normal deploys save Make versions from its working copy, including its current `.figma/make/` config. Deploy never writes, creates or deletes that config, and `--abort` leaves it as Make holds it. An `--override-make` deploy still refuses a `.figma/make/` difference (see below).
+Mode changes and normal deploys save Make versions from its working copy,
+including its current `.figma/make/` config. Deploy never writes, creates or
+deletes that config, and `--abort` leaves it as Make holds it. An
+`--override-make` deploy still refuses a `.figma/make/` difference (see below).
 
 The normal plan compares `main`'s tree with Make's saved tree by content (Make commits
 files it writes as `100644`, so mode-only differences are listed, not written).

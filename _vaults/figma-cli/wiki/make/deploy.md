@@ -9,7 +9,7 @@ Updated 2026-10-15: `_vaults/` is repo-only and never deployed.
 Updated 2026-10-16: abort ordering, idle rechecks, cumulative receipt bookkeeping, exact saved-tree proof and scratch live validation.
 Updated 2026-10-16: guarded tree refresh after a new file creates folders or a delete empties them.
 Updated 2026-10-24: the committed deploy ignore list `.figma-cli/deploy-ignore`, read-only evidence on Make's root writes, and the LMA dry run.
-Updated 2026-12-04: in a normal deploy, Make-managed `.figma/make/` differences do not block readiness, resume, abort, the save or the drift check (`unsavedEdits`, `src/make-deploy.js:437`; `src/make-client.js:1602`); the created version carries Make’s working copy, and deploy never writes, creates or deletes it. Other unsaved paths still refuse, and `--override-make` still refuses a `.figma/make/` difference as `pendingExcluded`.
+Updated 2026-12-04: in a normal deploy, Make-managed `.figma/make/` differences do not block readiness, resume, abort, the save or the drift check (`unsavedEdits`, `src/make-deploy.js:437`; `src/make-client.js:1605`); the created version carries Make’s working copy, and deploy never writes, creates or deletes it. Other unsaved paths still refuse, and `--override-make` still refuses a `.figma/make/` difference as `pendingExcluded`.
 Updated 2026-10-24: `.figma/make/` is always excluded, and the built-in exclusions match files below their folders.
 Updated 2026-10-24: deletes run after the other writes, and a create may re-enter a planned top-level folder an earlier delete emptied (the LMA apply stop).
 Updated 2026-10-29: current-main override is documented in the command reference; live save behavior remains unverified.

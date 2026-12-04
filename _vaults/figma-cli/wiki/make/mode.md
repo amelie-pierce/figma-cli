@@ -19,14 +19,14 @@ date: 2026-10-14
 Make does not list paths under a dot folder such as `.figma-cli/` in `codeFileChanges.changedFiles`: a scratch probe write showed `pendingCount` 0 while the working tree SHA changed (2026-10-14). `save-version`'s exact-pending check cannot see the marker, so `saveCheckedVersion` (`src/make-client.js:692`) generalizes the first-version save:
 
 - base: the saved version's tree, or with `--first-version` the `since` sandbox commit (default: the sandbox head read before the write);
-- Make must list nothing pending, and the working copy's difference from the base must equal the expected paths exactly (`requireFirstVersionPending`, `src/make-durable.js:107`);
+- Make must list nothing pending, and the working copy's difference from the base must equal the expected paths exactly (`requireFirstVersionPending`, `src/make-durable.js:107`); `make mode` passes `makeManaged`, which leaves Make-managed `.figma/make/` config out of that difference;
 - `createVersion` is called with an empty expected list, and the saved tree must equal the working tree the check read.
 
 `saveFirstVersion` now delegates to it (`src/make-client.js:681`).
 
 ## Plan, refusals and verification
 
-Updated 2026-12-04: `.figma/make/` differences do not block mode changes; the created version carries Make’s working copy (`src/make-mode.js:54`, `src/make-client.js:1602`). Other unsaved paths still refuse. Only `make mode` and normal deploy saves pass `makeManaged: true`; `save-version --first-version` and override saves keep their exact checks.
+Updated 2026-12-04: `.figma/make/` differences do not block mode changes; the created version carries Make’s working copy (`src/make-mode.js:55`, `src/make-client.js:1605`). Other unsaved paths still refuse. Only `make mode` and normal deploy saves pass `makeManaged: true`; `save-version --first-version` and override saves keep their exact checks.
 
 - `planModeChange` (`src/make-mode.js:37`) is pure. It requires the client VFS and sandbox copies of the marker to agree and refuses other listed or unsaved paths outside Make-managed `.figma/make/` config, a marker for another file or repo, an unusable marker on `team`, and no-ops. A marker written or removed but never saved is saved rather than refused. With `--first-version` and no pending marker, the base is the sandbox head read before the write (no `--since`); a marker already pending on a never-saved file was written outside `make mode`, so it needs `--since` (`MAKE_MODE_SINCE_REQUIRED`).
 - Marker bytes are `{fileKey, repo, trunk: "main"}` (`src/make-mode.js:19`).

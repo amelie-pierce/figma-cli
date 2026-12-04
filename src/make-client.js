@@ -1553,6 +1553,9 @@ export class MakeClient {
   // working tree this check read. Normal saves require no pending paths; with
   // `listed` (deploy), createVersion receives Make's listed paths. An override
   // additionally checks the full working-copy diff against its reviewed plan.
+  // `makeManaged` (make mode and normal deploy saves only) leaves Make's own
+  // .figma/make/ config out of that diff: createVersion carries Make's working
+  // copy of it, and those callers never write it.
   //
   // `plannedContent` (deploy) maps every planned path to the sha256 it must hold
   // (null for a delete). Make's pending list is never the proof of a path's

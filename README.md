@@ -378,7 +378,10 @@ the project root or in a new top-level folder through
 figma-cli, so `main` may commit `.figma-cli/deploy-ignore` (gitignore syntax)
 naming paths the deploy leaves alone on both sides: repo-only files such as
 `/docs/`, `/tests/` or `/README.md` stay in GitHub, and Make-only files such as
-`/AGENTS.md` stay in Make. Make's own `.figma/make/` config is never deployed. Its unsaved differences do not block mode changes or normal deploys (an `--override-make` deploy still refuses them); the version Make creates carries its working copy. See
+`/AGENTS.md` stay in Make. Make's own `.figma/make/` config is never deployed.
+Its unsaved differences do not block mode changes or normal deploys (an
+`--override-make` deploy still refuses them); the version Make creates carries
+its working copy. See
 [deploying main to Make](REFERENCE.md#deploying-main-to-make-make-deploy).
 
 When Make's saved-version tracker is out of step, an admin can use a reviewed
