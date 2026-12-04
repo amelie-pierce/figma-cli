@@ -1,0 +1,43 @@
+src/make-deploy.js
+  s_0a9145744036ce::t_617b4d29b66c3d 1343,1715-1719,1721-1732,1748,1754,1801-1805,1807-1815,1819-1826,1828
+  s_0a9145744036ce::t_d8cf2a9ecd3505 1720
+  s_0a9145744036ce::t_743bfb03977837 1806,1827,1842
+  s_0a9145744036ce::t_53662848bf6e73 1797-1800,1829
+  s_0a9145744036ce::t_ad036edcecfe6b 1816-1817
+  s_0a9145744036ce::t_859885ae2f341c 1818,1834
+tests/make-deploy.test.js
+  s_0a9145744036ce::t_15dbf21ea16941 3493-3515
+  s_0a9145744036ce::t_3ec61c53678255 10,3424-3431,3433-3485
+  s_0a9145744036ce::t_464ce0fa9aab65 3486-3492
+  s_0a9145744036ce::t_d5a5db733365a2 3432,3516
+tests/make-durable.test.js
+  s_0a9145744036ce::t_58a483ccf599b9 1722-1741
+  s_0a9145744036ce::t_d8cf2a9ecd3505 1742-1755
+src/make-client.js
+  s_0a9145744036ce::t_4f324201df88e0 1572-1573,1576
+  s_0a9145744036ce::t_617b4d29b66c3d 1562,1568-1571,1574-1575,1577-1579,1613
+_vaults/figma-cli/wiki/make/deploy.md
+  s_0a9145744036ce::t_743bfb03977837 183
+  s_0a9145744036ce::t_16cb9340ab24bf 202-205
+README.md
+  s_0a9145744036ce::t_a0bdbde5709518 387
+REFERENCE.md
+  s_0a9145744036ce::t_a0bdbde5709518 720-721
+  s_0a9145744036ce::t_743bfb03977837 711,713,760
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "8a5035b1b6c4c0706fd93736fcb9978a2b23090c",
+  "prompts": {},
+  "sessions": {
+    "s_0a9145744036ce": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23e8b-c37e-7bd0-8ba1-2241b9bcec90",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    }
+  }
+}
