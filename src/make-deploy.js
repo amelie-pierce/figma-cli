@@ -1348,7 +1348,9 @@ export function driftProblems(status, receipt, mainFlat) {
     problems.push(`Make's saved version is ${state?.savedVersion ?? 'none'}, not ${receipt.makeAfter.versionGitSha}`);
   }
   if (receipt.mode === 'override-make' && state?.savedVersion !== status.head) problems.push('Make sandbox head is not its saved pointer');
-  const unsaved = unsavedEdits(status);
+  const unsaved = receipt.mode === 'override-make'
+    ? contentDiff(status.workingFlat, status.makeFlat, notInventoried(status.workingFlat))
+    : unsavedEdits(status);
   if (unsaved.length) problems.push(`${unsaved.length} unsaved path(s) ${JSON.stringify(unsaved.slice(0, 20))}`);
   const differ = contentDiff(status.makeFlat, mainFlat, skipOf(receipt.plan));
   if (differ.length) problems.push(`${differ.length} path(s) differ from main ${JSON.stringify(differ.slice(0, 20))}`);

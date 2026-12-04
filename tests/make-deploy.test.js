@@ -2770,6 +2770,7 @@ describe('make deploy ignore list', () => {
     // Make's own config may differ from the saved copy; any other unsaved path may not.
     status.workingFlat.set('.figma/make/site.json', { mode: '100644', blob: 'd'.repeat(40) });
     assert.deepEqual(driftProblems(status, receipt, mainFlat), []);
+    assert.match(driftProblems(status, { ...receipt, mode: 'override-make' }, mainFlat).join(), /unsaved path\(s\).*\.figma\/make\/site\.json/);
     status.workingFlat.set('src/unsaved.ts', { mode: '100644', blob: 'd'.repeat(40) });
     assert.match(driftProblems(status, receipt, mainFlat).join(), /unsaved path\(s\) \["src\/unsaved\.ts"\]/);
     status.workingFlat.delete('src/unsaved.ts');

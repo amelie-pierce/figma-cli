@@ -1599,8 +1599,8 @@ export class MakeClient {
     // working-copy inventory never reads (a tracked .npmrc).
     const deploySave = listed || !!overrideMake;
     const notRead = deploySave ? notInventoried(before.workingFlat) : () => false;
-    const unread = path => isMakeManaged(path) || notRead(path);
-    const expectedDiff = overrideMake ? overrideMake.expectedDiff.filter(path => !isMakeManaged(path)) : expectedPaths;
+    const unread = overrideMake ? notRead : path => isMakeManaged(path) || notRead(path);
+    const expectedDiff = overrideMake ? overrideMake.expectedDiff : expectedPaths;
     const changedFiles = requireFirstVersionPending(baseFlat, before.workingFlat, expectedDiff,
       { contentOnly: deploySave, skip: unread });
     if (overrideMake && expectedPaths.some(path => !overrideMake.allowedPaths.includes(path))) {

@@ -953,7 +953,8 @@ test('a checked version refuses listed pending files, other unsaved paths or a m
 });
 
 test('a deploy save (listed) passes exactly Make\'s listed paths and still checks every path as a tree', async () => {
-  const edited = new Map([...markerWorking, ['src/App.tsx', { mode: '100644', blob: '5'.repeat(40) }]]);
+  const edited = new Map([...markerWorking, ['src/App.tsx', { mode: '100644', blob: '5'.repeat(40) }],
+    ['.figma/make/site.json', { mode: '100644', blob: '6'.repeat(40) }]]);
   const pending = state(['src/App.tsx']);
   const { client, calls } = checkedClient({ before: savedStatus({ persistence: pending, workingFlat: edited }),
     drift: [pending, pending, { ...state(), savedVersion: next }] });
@@ -1268,6 +1269,12 @@ test('override save binds sandbox head and exact working-copy diff before create
   await assert.rejects(wrong.client.saveCheckedVersion('Override', pin.allowedPaths,
     { listed: true, overrideMake: { ...pin, expectedDiff: ['src/App.tsx'] } }), /unrelated or missing/);
   assert.equal(wrong.calls.some(call => call[0] === 'action'), false);
+  const managed = checkedClient({ before: { ...before, workingFlat: new Map([...edited,
+    ['.figma/make/site.json', { mode: '100644', blob: '6'.repeat(40) }]]) }, drift: [broken] });
+  managed.client._sandboxGit = client._sandboxGit;
+  await assert.rejects(managed.client.saveCheckedVersion('Override', pin.allowedPaths,
+    { listed: true, overrideMake: pin }), /unrelated or missing.*\.figma\/make\/site\.json/);
+  assert.equal(managed.calls.some(call => call[0] === 'action'), false);
 });
 
 // The working-copy inventory never reads .npmrc, and listing exposes no file
