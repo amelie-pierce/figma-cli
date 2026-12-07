@@ -17,7 +17,7 @@ import { gitBlobSha, isIgnored, parseIgnore } from './git-tree.js';
 import { isMakeManaged, lfsMatcher, PROJECT_EXCLUDES, PROJECT_MARKER, treeOf, workingFlat } from './make-project.js';
 import { notInventoried } from './make-unread.js';
 import { SandboxGit } from './sandbox-git.js';
-import { classifyPending, savedBaseline, savedCheckpointAdds, savedHead } from './make-checkpoint.js';
+import { classifyPending, contentPending, savedBaseline, savedCheckpointAdds, savedHead } from './make-checkpoint.js';
 import { READ_CONCURRENCY, mapLimit } from './lib/map-limit.js';
 import { MAX_BATCH_BYTES, MAX_BATCH_FILES, batchBarred } from './make-batch.js';
 
@@ -2154,14 +2154,15 @@ export class MakeClient {
     const manifest = vendorManifest(manifestBytes, root);
     const receipt = externalReceipt(receiptBytes, { fileKey: this.fileKey, manifestSha256: manifest.sha256 });
     const { inventory, contents, state, batches } = await this.inventoryVendor(root, { includeBytes: true });
+    const pending = await contentPending(this, state);
     const result = compareVendor(manifest, inventory, {
-      manifestFile: inventory.get('VENDOR.json'), stateBefore: state, stateAfter: state, receipt,
+      manifestFile: inventory.get('VENDOR.json'), stateBefore: state, stateAfter: state, receipt, pendingPaths: pending.pendingPaths,
     });
     if (contents.has('tokens/generated.manifest.json')) {
       try { verifyGeneratedManifest(contents.get('tokens/generated.manifest.json'), inventory); }
       catch (error) { result.reasons.push(error.message); result.ok = false; }
     }
-    return { fileKey: this.fileKey, ...result, batches, scanTruncation: { arrayItems: 0, depth: 0 } };
+    return { fileKey: this.fileKey, ...result, stalePendingPaths: pending.stalePaths, batches, scanTruncation: { arrayItems: 0, depth: 0 } };
   }
 
   async _fileBridge(deadline, { requestTimeoutMs = bridgeRequestTimeout(this._remaining(deadline)) } = {}) {

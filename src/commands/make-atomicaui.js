@@ -8,7 +8,7 @@ import { currentBranch, fail, fetchMain, listChanges, ORIGIN_TRUNK, pr, remoteBr
 import { review } from '../make-team-review.js';
 import { listenNotice } from '../lavish-listen.js';
 import { digest, vendorManifest } from '../make-drift.js';
-import { classifyPending } from '../make-checkpoint.js';
+import { contentPending } from '../make-checkpoint.js';
 import { ATOMICAUI_ROOT, ATOMICAUI_SITE, RELEASE_ROOT, buildRelease, changeReport, downloadRelease,
   compareVersions, installRelease, installedStatus, latestRelease, mergeDependencies, nextPatch, planBreakingFixes, vendorEdits, version } from '../make-atomicaui.js';
 
@@ -28,11 +28,8 @@ export async function requireClean(client, state, allowedPending = null) {
       new Set(state.pendingPaths).size !== state.pendingPaths.length) {
     throw new Error('AtomicAUI operation requires a clean saved git-mode Make version.');
   }
-  if (!state.pendingPaths.length) return [];
-  const status = await client.projectStatus({ pendingContent: true });
-  const pending = classifyPending(status, [...(allowedPending ?? [])]);
-  if (JSON.stringify(status.persistence) !== JSON.stringify(state) ||
-      pending.pendingPaths.some(path => !allowedPending?.has(path))) {
+  const pending = await contentPending(client, state, allowedPending);
+  if (pending.pendingPaths.some(path => !allowedPending?.has(path))) {
     throw new Error('AtomicAUI operation requires a clean saved git-mode Make version.');
   }
   return pending.stalePaths;

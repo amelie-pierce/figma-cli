@@ -1,6 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { program } from '../src/lib/cli-core.js';
+import { gitBlobSha } from '../src/git-tree.js';
 import { MakeClient } from '../src/make-client.js';
+import '../src/commands/make.js';
 import { compareVendor, digest, driftExitCode, externalReceipt, vendorManifest } from '../src/make-drift.js';
 import { makePersistenceState } from '../src/make-persistence.js';
 
@@ -116,7 +122,7 @@ test('persistence discovery ignores unrelated deep objects without losing the pr
   } finally { globalThis.document = previous; }
 });
 
-async function driftWith(scan) {
+async function driftWith(scan, status) {
   const fs = new Map([...Object.entries(expected).map(([path, bytes]) => [`${root}/${path}`, bytes]), [`${root}/VENDOR.json`, manifestBytes]]);
   const calls = [];
   const directory = {
@@ -129,6 +135,11 @@ async function driftWith(scan) {
   const client = new MakeClient({ transport: { close() {}, send: async () => ({}) }, timeoutMs: 5000 });
   client.fileKey = 'ExactKey';
   client._evaluate = async () => scan;
+  client.projectStatus = async options => {
+    assert.deepEqual(options, { pendingContent: true });
+    if (!status) throw new Error('A clean or unavailable tracker needs no content read.');
+    return status;
+  };
   client._fileBridge = async () => ({
     dispose: async () => {},
     invoke: async (_fn, [type, data]) => {
@@ -169,6 +180,79 @@ test('disagreeing codeFileChanges snapshots leave persistence unverified and exi
   assert.equal(result.persistence, null);
   assert.ok(result.reasons.includes('Make saving mode or pending state is unavailable'));
   assert.equal(driftExitCode(result), 1);
+});
+
+const listedPath = 'src/App.tsx';
+const listed = { ...clean, pendingCount: 1, pendingPaths: [listedPath] };
+const savedBlob = gitBlobSha(Buffer.from('export default 1;\n'));
+const editedBlob = gitBlobSha(Buffer.from('export default 2;\n'));
+const listedStatus = ({ working = savedBlob, vfs = savedBlob, persistence = listed, extra } = {}) => ({
+  persistence, treeSource: 'saved-version', savedMissing: false,
+  makeFlat: new Map([[listedPath, { blob: savedBlob, mode: '100644' }]]),
+  workingFlat: new Map([[listedPath, { blob: working, mode: '100644' }], ...(extra ? [[extra, { blob: editedBlob, mode: '100644' }]] : [])]),
+  pendingVfsBlobs: new Map([[listedPath, vfs]]),
+});
+
+test('drift accepts a listed path whose saved, working and client VFS content match', async () => {
+  const { result } = await driftWith({ state: listed }, listedStatus());
+  assert.equal(result.ok, true);
+  assert.equal(driftExitCode(result), 0);
+  assert.deepEqual(result.pendingPaths, []);
+  assert.deepEqual(result.stalePendingPaths, [listedPath]);
+  assert.equal(result.persistence.pendingCount, 1);
+});
+
+test('drift still refuses an edited, unverified or moved listed path', async () => {
+  for (const status of [
+    listedStatus({ working: editedBlob }), listedStatus({ vfs: editedBlob }),
+    listedStatus({ extra: 'src/Other.tsx' }), { ...listedStatus(), treeSource: 'sandbox-head' },
+    listedStatus({ persistence: { ...listed, savedVersion: 'b'.repeat(40) } }),
+  ]) {
+    const { result } = await driftWith({ state: listed }, status);
+    assert.equal(driftExitCode(result), 1);
+    assert.deepEqual(result.reasons, ['Make has pending changes']);
+    assert.deepEqual(result.pendingPaths, [listedPath]);
+    assert.deepEqual(result.stalePendingPaths, []);
+  }
+  const { result: snapshot } = await driftWith({ state: { ...listed, mode: 'snapshot' } });
+  assert.equal(driftExitCode(snapshot), 1);
+  assert.deepEqual(snapshot.pendingPaths, [listedPath]);
+});
+
+test('make drift prints the effective pending count beside the raw tracker count', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'figma-cli-make-drift-'));
+  const manifestPath = join(home, 'VENDOR.json');
+  writeFileSync(manifestPath, manifestBytes);
+  const proto = MakeClient.prototype;
+  const original = Object.fromEntries(['connect', 'close', 'inventoryVendor', 'projectStatus'].map(name => [name, proto[name]]));
+  const saved = { exitCode: process.exitCode, log: console.log, error: console.error };
+  const lines = [];
+  const run = async status => {
+    lines.length = 0;
+    process.exitCode = undefined;
+    proto.projectStatus = async () => status;
+    const command = program.commands.find(c => c.name() === 'make').commands.find(c => c.name() === 'drift');
+    command.setOptionValue('json', undefined);
+    await program.parseAsync(['node', 'figma-cli', 'make', 'drift', '--file', 'ExactKey', '--manifest', manifestPath], { from: 'node' });
+    return { exitCode: process.exitCode, head: lines[0] };
+  };
+  proto.connect = async function () { this.fileKey = 'ExactKey'; };
+  proto.close = () => {};
+  proto.inventoryVendor = async () => ({ inventory: inventory(), contents: new Map(), state: listed, batches: 1 });
+  console.log = line => lines.push(String(line));
+  console.error = line => t.diagnostic(String(line));
+  try {
+    assert.deepEqual(await run(listedStatus()), { exitCode: 0,
+      head: `Make ExactKey: git mode, saved ${gitSha}, pending 0 (raw 1)` });
+    assert.deepEqual(await run(listedStatus({ vfs: editedBlob })), { exitCode: 1,
+      head: `Make ExactKey: git mode, saved ${gitSha}, pending 1 (raw 1)` });
+  } finally {
+    Object.assign(proto, original);
+    console.log = saved.log;
+    console.error = saved.error;
+    process.exitCode = saved.exitCode;
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test('a 265-file inventory is split into bounded renderer batches', async () => {

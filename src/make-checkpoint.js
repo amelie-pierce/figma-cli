@@ -25,6 +25,19 @@ export function classifyPending(status, expectedPaths = []) {
   return { pendingPaths: raw.filter(path => !stalePaths.includes(path)), stalePaths, verified: true };
 }
 
+// The listed paths a clean check must still count as unsaved, and those proven
+// stale by a status read under the same tracker state.
+export async function contentPending(client, state, allowedPending = null) {
+  const listed = state?.pendingPaths;
+  if (!Array.isArray(listed) || !listed.length || state.mode !== 'git' || !state.hasBaseline || state.isLoading || state.error) {
+    return { pendingPaths: listed ?? null, stalePaths: [] };
+  }
+  const status = await client.projectStatus({ pendingContent: true });
+  if (JSON.stringify(status.persistence) !== JSON.stringify(state)) return { pendingPaths: listed, stalePaths: [] };
+  const { pendingPaths, stalePaths } = classifyPending(status, [...(allowedPending ?? [])]);
+  return { pendingPaths, stalePaths };
+}
+
 export function savedCheckpointAdds(status) {
   const state = status?.persistence;
   if (status?.headRef !== 'ref: refs/heads/main' || status.head !== status.checkpoint?.sourceCommit ||
