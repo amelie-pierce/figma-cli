@@ -1,5 +1,33 @@
 // The one saved-baseline decision for deploy readiness, save settlement and
 // verification. Make may list checkpoint additions forever after a restart.
+// This is a read-only interpretation of Make's tracker. A listed path is stale
+// only when a stable, complete saved-version inventory proves the entire
+// working tree and that path's type, mode and content equal the saved tree.
+export function classifyPending(status) {
+  const state = status?.persistence;
+  const raw = state?.pendingPaths;
+  const valid = state?.mode === 'git' && state.hasBaseline && /^[a-f0-9]{40}$/.test(state.savedVersion || '') &&
+    !state.isLoading && !state.error && Array.isArray(raw) && state.pendingCount === raw.length &&
+    new Set(raw).size === raw.length && raw.every(path => typeof path === 'string' && path.length > 0);
+  const unknown = { rawPendingPaths: raw ?? null, pendingPaths: raw ?? null, stalePaths: [],
+    entries: Array.isArray(raw) ? raw.map(path => ({ path, classification: 'unverified' })) : [],
+    verified: false };
+  if (!valid || status.treeSource !== 'saved-version' || status.savedMissing ||
+      !(status.makeFlat instanceof Map) || !(status.workingFlat instanceof Map)) return unknown;
+  const saved = status.makeFlat, working = status.workingFlat;
+  const entries = raw.map(path => ({ path, classification:
+    !saved.has(path) || !working.has(path) ? 'content-different'
+      : saved.get(path)?.blob === working.get(path)?.blob && saved.get(path)?.mode === working.get(path)?.mode
+        ? 'content-equal' : 'content-different' }));
+  if (!status.makeTree || status.makeTree !== status.workingTree ||
+      saved.size !== working.size || [...saved].some(([path, entry]) =>
+    !working.has(path) || entry.blob !== working.get(path)?.blob ||
+    entry.mode !== working.get(path)?.mode)) return { ...unknown, entries };
+  const stalePaths = entries.filter(item => item.classification === 'content-equal').map(item => item.path);
+  return { rawPendingPaths: raw, pendingPaths: raw.filter(path => !stalePaths.includes(path)),
+    stalePaths, entries, verified: true };
+}
+
 export function savedCheckpointAdds(status) {
   const state = status?.persistence;
   if (status?.headRef !== 'ref: refs/heads/main' || status.head !== status.checkpoint?.sourceCommit ||

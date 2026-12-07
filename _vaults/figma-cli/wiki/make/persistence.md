@@ -6,6 +6,8 @@ date: 2026-10-14
 
 # Make persistence and durable git writes
 
+Updated 2026-12-07: Make can retain a listed pending path after saving identical content. `make status` now reports the effective pending set separately from the raw tracker, and `save-version` and AtomicAUI clean gates accept a listed path as stale only after a stable saved-version inventory proves the complete saved and working trees, including that path's blob and mode, equal. A real or unverified difference still blocks; the CLI does not mutate Make's tracker (`src/make-checkpoint.js:3`, `src/make-client.js:1520`, `src/commands/make-atomicaui.js:24`, `src/make-project.js:288`). Live scratch validation of this December behavior remains pending.
+
 Updated 2026-12-04: saved versions observed since 2026-12-02 are server-side checkpoint commits. Their sandbox HEAD may remain at checkpoint `sourceCommit` and saved additions may remain listed as pending; the older live examples below describe the plain-commit model at their recorded dates. The current deploy baseline rule is in [deploy.md](deploy.md) (`src/make-checkpoint.js:3`, `src/make-client.js:2028`).
 
 Updated 2026-10-13: git-mode client-VFS writes and version creation are implemented and proven in the scratch Make file. Snapshot mode remains separate.

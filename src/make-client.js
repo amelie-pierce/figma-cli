@@ -17,7 +17,7 @@ import { gitBlobSha, isIgnored, parseIgnore } from './git-tree.js';
 import { isMakeManaged, lfsMatcher, PROJECT_EXCLUDES, PROJECT_MARKER, treeOf, workingFlat } from './make-project.js';
 import { notInventoried } from './make-unread.js';
 import { SandboxGit } from './sandbox-git.js';
-import { savedBaseline, savedCheckpointAdds, savedHead } from './make-checkpoint.js';
+import { classifyPending, savedBaseline, savedCheckpointAdds, savedHead } from './make-checkpoint.js';
 import { READ_CONCURRENCY, mapLimit } from './lib/map-limit.js';
 import { MAX_BATCH_BYTES, MAX_BATCH_FILES, batchBarred } from './make-batch.js';
 
@@ -1520,7 +1520,13 @@ export class MakeClient {
         for (;;) {
           const after = (await this._driftState(deadline)).state;
           if (after?.mode === 'git' && after.hasBaseline && !after.isLoading && !after.error &&
-              after.savedVersion === version.gitSha && after.pendingCount === 0) break;
+              after.savedVersion === version.gitSha) {
+            if (after.pendingCount === 0) break;
+            const status = await this.projectStatus();
+            const pending = classifyPending(status);
+            if (JSON.stringify(status.persistence) === JSON.stringify(after) &&
+                pending.verified && pending.pendingPaths.length === 0) break;
+          }
           await this._bounded(() => new Promise(resolve => setTimeout(resolve, 100)), deadline);
         }
         if (!unlistedFiles.length) return { ...saved, verification: 'saved-version-clean-pending' };

@@ -8,12 +8,32 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildRelease, DEFAULT_PART_BASE64_BYTES, downloadRelease, getBytes, installRelease, installedStatus, nextPatch, vendorEdits,
   planBreakingFixes, releaseDependencies } from '../src/make-atomicaui.js';
-import { findProvider, installSoloRelease, installTeamRelease, providerCandidates, prepareTeamBranch, releaseAtomicaui, teamChangeReport,
+import { findProvider, installSoloRelease, installTeamRelease, providerCandidates, prepareTeamBranch, releaseAtomicaui, requireClean, teamChangeReport,
   verifyAtomicauiRelease } from '../src/commands/make-atomicaui.js';
+import { treeOf } from '../src/make-project.js';
 import { defaultRun, teamContext } from '../src/make-team.js';
 import { MakeClient } from '../src/make-client.js';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+
+test('AtomicAUI clean gate accepts only a stable saved-content match for a listed path', async () => {
+  const path = 'guidelines/components/contained-image.md';
+  const state = { mode: 'git', hasBaseline: true, savedVersion: 'a'.repeat(40),
+    pendingPaths: [path], pendingCount: 1, isLoading: false, error: false };
+  const saved = new Map([[path, { blob: 'b'.repeat(40), mode: '100644' }]]);
+  const working = new Map(saved);
+  const status = { persistence: state, treeSource: 'saved-version', savedMissing: false,
+    makeFlat: saved, workingFlat: working, makeTree: treeOf(saved), workingTree: treeOf(working) };
+  const client = { projectStatus: async () => status };
+  await requireClean(client, state);
+  const edited = new Map([[path, { blob: 'c'.repeat(40), mode: '100644' }]]);
+  client.projectStatus = async () => ({ ...status, workingFlat: edited, workingTree: treeOf(edited) });
+  await assert.rejects(requireClean(client, state), /clean saved git-mode/);
+  client.projectStatus = async () => ({ ...status, persistence: { ...state, savedVersion: 'd'.repeat(40) } });
+  await assert.rejects(requireClean(client, state), /clean saved git-mode/);
+  client.projectStatus = async () => { throw new Error('Make state changed during inventory.'); };
+  await assert.rejects(requireClean(client, state), /state changed during inventory/);
+});
 // Release pre-write reads go through readRemoteFiles; read() would list the
 // whole file tree again, so the fakes refuse it.
 function remoteReader(files, batches) {

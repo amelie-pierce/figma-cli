@@ -6,7 +6,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { MakeClient } from '../src/make-client.js';
 import { gitBlobSha } from '../src/git-tree.js';
-import { savedBaseline } from '../src/make-checkpoint.js';
+import { classifyPending, savedBaseline } from '../src/make-checkpoint.js';
+import { treeOf } from '../src/make-project.js';
 import { scratchBaselineProblem } from './live/make-tracker-lag.mjs';
 import { makeDurablePageAction, requireExactPending, requireFirstVersionPending, requireGitMode } from '../src/make-durable.js';
 
@@ -15,6 +16,44 @@ const base = 'a'.repeat(40);
 const next = 'b'.repeat(40);
 const state = (paths = []) => ({ mode: 'git', hasBaseline: true, savedVersion: base,
   pendingCount: paths.length, pendingPaths: paths, isLoading: false, error: false });
+
+const stalePath = 'guidelines/components/contained-image.md';
+function pendingFixture({ changed = false, missing = false, extra = false, checkpoint = false } = {}) {
+  const blob = gitBlobSha(Buffer.from('saved'));
+  const saved = new Map([[stalePath, { blob, mode: '100644' }]]);
+  const working = new Map([[stalePath, { blob: changed ? gitBlobSha(Buffer.from('edit')) : blob, mode: '100644' }]]);
+  if (missing) saved.delete(stalePath);
+  if (extra) working.set('src/foreign.ts', { blob: gitBlobSha(Buffer.from('foreign')), mode: '100644' });
+  return { persistence: { ...state([stalePath]), savedVersion: next }, makeFlat: saved, workingFlat: working,
+    makeTree: treeOf(saved), workingTree: treeOf(working), treeSource: 'saved-version', savedMissing: false,
+    head: checkpoint ? base : next, ...(checkpoint ? { headRef: 'ref: refs/heads/main',
+      checkpoint: { sourceCommit: base, activeRef: 'refs/heads/main' } } : {}) };
+}
+
+test('a saved pending path is stale only with complete, equal saved and working content', () => {
+  for (const checkpoint of [false, true]) {
+    const equal = classifyPending(pendingFixture({ checkpoint }));
+    assert.equal(equal.verified, true);
+    assert.deepEqual(equal.entries, [{ path: stalePath, classification: 'content-equal' }]);
+    assert.deepEqual(equal.pendingPaths, []);
+  }
+  for (const variation of [{ changed: true }, { missing: true }, { extra: true }]) {
+    const pending = classifyPending(pendingFixture(variation));
+    assert.deepEqual(pending.pendingPaths, [stalePath]);
+    assert.equal(pending.verified, false);
+  }
+  const absentWorking = pendingFixture();
+  absentWorking.workingFlat.delete(stalePath);
+  absentWorking.workingTree = treeOf(absentWorking.workingFlat);
+  assert.deepEqual(classifyPending(absentWorking).pendingPaths, [stalePath]);
+  const missingObject = pendingFixture();
+  missingObject.savedMissing = true;
+  assert.equal(classifyPending(missingObject).entries[0].classification, 'unverified');
+  const modeChanged = pendingFixture();
+  modeChanged.workingFlat.get(stalePath).mode = '100755';
+  modeChanged.workingTree = treeOf(modeChanged.workingFlat);
+  assert.deepEqual(classifyPending(modeChanged).pendingPaths, [stalePath]);
+});
 
 // A write or delete must never click a file in Make's editor: the client's
 // select and read paths throw, and the editor is only inspected. `editor` is the
@@ -176,6 +215,18 @@ test('save records Make version ID, git SHA and expected changed files', async (
   assert.deepEqual({ id: result.versionId, gitSha: result.gitSha, files: result.changedFiles },
     { id: 'version-id', gitSha: next, files: ['src/ours.ts'] });
   assert.deepEqual(calls.filter(call => call[0] === 'save'), [['save', 'Saved']]);
+});
+
+test('save finishes when a newly saved file remains in Make pending but matches the saved tree', async () => {
+  const { client } = fakeClient({ paths: [stalePath],
+    version: { id: 'version-id', versionNumber: 4, gitSha: next } });
+  let reads = 0;
+  client._driftState = async () => ({ state: reads++ === 0 ? state([stalePath]) :
+    { ...state([stalePath]), savedVersion: next } });
+  client.projectStatus = async () => pendingFixture({ checkpoint: true });
+  const result = await client.saveVersion('Saved', [stalePath]);
+  assert.equal(result.verification, 'saved-version-clean-pending');
+  assert.equal(result.gitSha, next);
 });
 
 test('save refuses an empty expected set before connecting to Make', () => {
