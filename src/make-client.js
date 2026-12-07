@@ -1498,9 +1498,10 @@ export class MakeClient {
   async _vfsBlobs(paths, deadline) {
     const blobs = new Map();
     for (const path of paths) {
-      let vfs = null;
-      try { vfs = await this._durable({ type: 'read', path }, deadline); } catch {}
-      blobs.set(path, vfs?.exists === true && typeof vfs.content === 'string' ? gitBlobSha(Buffer.from(vfs.content)) : null);
+      try {
+        const vfs = await this._durable({ type: 'read', path }, deadline);
+        blobs.set(path, vfs?.exists === true && typeof vfs.content === 'string' ? gitBlobSha(Buffer.from(vfs.content)) : null);
+      } catch (error) { blobs.set(path, error); }
     }
     return blobs;
   }
@@ -1535,6 +1536,10 @@ export class MakeClient {
       const { listed: changedFiles, unlisted } = requireExactPending(before, [...expectedPaths, ...listedStale]);
       const unlistedFiles = await this._unlistedSnapshot(unlisted, deadline);
       const vfs = await this._vfsBlobs(listedStale, deadline);
+      const unreadable = listedStale.filter(path => vfs.get(path) instanceof Error);
+      if (unreadable.length) {
+        throw new Error(`Make client VFS could not be read for ${JSON.stringify(unreadable)} (${vfs.get(unreadable[0]).message}); version refused.`);
+      }
       const edited = listedStale.filter(path => vfs.get(path) !== proof.blobs.get(path));
       if (edited.length) throw new Error(`Make lists ${JSON.stringify(edited)} as pending and its client VFS does not hold the saved content; version refused.`);
       let version;

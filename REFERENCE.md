@@ -315,6 +315,10 @@ GitHub. It reports:
 
 - **Make:** saving mode, saved version, pending count and paths, the git **tree
   SHA** of the saved version, and the tree SHA of the working copy.
+  - `pendingCount`/`pendingPaths` leave out stale paths (see `make save-version`),
+    which are listed in `stalePendingPaths`. Make's own list is
+    `rawPendingCount`/`rawPendingPaths`. `pendingContentVerified: false` means
+    the content check could not run, so the raw list counts.
   - The saved tree is read from the version's own commit in the sandbox's
     `.git` objects (loose or packed), so file modes are exact. Make commits
     template files as `100755` and later edits as `100644`.

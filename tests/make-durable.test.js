@@ -291,7 +291,10 @@ function staleSave({ workingP = 'saved', vfsP = 'saved', liveP = vfsP, lockfile 
   const actions = [];
   client._durable = async action => {
     actions.push(action);
-    if (action.type === 'read' && action.path === stalePath) return { exists: true, content: liveP };
+    if (action.type === 'read' && action.path === stalePath) {
+      if (liveP instanceof Error) throw liveP;
+      return { exists: true, content: liveP };
+    }
     if (action.type === 'save') { saved = true; return { id: 'version-id', versionNumber: 5, gitSha: next }; }
     throw new Error(`unexpected ${action.type}`);
   };
@@ -328,6 +331,14 @@ test('a listed path edited before the save refuses before createVersion', async 
       edit.liveP ? /client VFS does not hold the saved content; version refused/ : /unrelated or missing pending changes/);
     assert.equal(actions.some(action => action.type === 'save'), false, JSON.stringify(edit));
   }
+});
+
+test('an unreadable listed path refuses before createVersion and is not reported as an edit', async () => {
+  const { client, actions } = staleSave({ liveP: new Error(`Make client VFS entry is not a text file: /${stalePath}`) });
+  const error = await client.saveVersion('AtomicAUI 7.1.1 library release', [releasePath]).catch(cause => cause);
+  assert.match(error.message, /client VFS could not be read for .*contained-image\.md.*not a text file.*version refused/);
+  assert.doesNotMatch(error.message, /does not hold the saved content/);
+  assert.equal(actions.some(action => action.type === 'save'), false);
 });
 
 test('a save whose expected path is unchanged from the saved version proves only the other listed path', async () => {
