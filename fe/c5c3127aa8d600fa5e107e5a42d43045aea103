@@ -1,0 +1,29 @@
+_vaults/figma-cli/wiki/make/deploy.md
+  s_273d4888efdc19::t_1aa561a0d19d3c 104,207
+_vaults/figma-cli/wiki/make/index.md
+  s_273d4888efdc19::t_a84810a4b286ba 19
+_vaults/figma-cli/wiki/make/persistence.md
+  s_273d4888efdc19::t_a073dfcc27c340 9
+src/make-checkpoint.js
+  s_273d4888efdc19::t_97d26cffd3216b 18-19,37-38
+tests/make-deploy.test.js
+  s_273d4888efdc19::t_efee0b72b3132d 366,2258,3574,3579,3581-3605
+tests/make-durable.test.js
+  s_273d4888efdc19::t_ae7021c1636caa 982-988
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "fec5c3127aa8d600fa5e107e5a42d43045aea103",
+  "prompts": {},
+  "sessions": {
+    "s_273d4888efdc19": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fd5-0c4b-73d3-b74e-5da177e7eb91",
+        "model": "gpt-6-sol"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    }
+  }
+}

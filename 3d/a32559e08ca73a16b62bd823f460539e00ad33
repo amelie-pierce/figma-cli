@@ -1,0 +1,22 @@
+REFERENCE.md
+  h_eb882fdf9e0ce8 699-700
+_vaults/figma-cli/wiki/make/deploy.md
+  h_eb882fdf9e0ce8 105,208
+_vaults/figma-cli/wiki/make/persistence.md
+  h_eb882fdf9e0ce8 9
+src/make-client.js
+  h_eb882fdf9e0ce8 1645,1647-1657,1659,1662-1666
+tests/make-durable.test.js
+  h_eb882fdf9e0ce8 1026-1042
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "3da32559e08ca73a16b62bd823f460539e00ad33",
+  "prompts": {},
+  "humans": {
+    "h_eb882fdf9e0ce8": {
+      "author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    }
+  }
+}

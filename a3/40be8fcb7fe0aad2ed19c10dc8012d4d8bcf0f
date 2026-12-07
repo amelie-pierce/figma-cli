@@ -1,0 +1,39 @@
+_vaults/figma-cli/wiki/make/deploy.md
+  s_273d4888efdc19::t_744c2aae23fce4 12,44,46,63-64,83,90,93,98,113,143,151,200-201
+_vaults/figma-cli/wiki/make/filesystem-bridge.md
+  s_d57778cd421df2::t_b8649d7ae426b9 48
+_vaults/figma-cli/wiki/make/mode.md
+  s_d57778cd421df2::t_53e46711ba7b38 29
+_vaults/figma-cli/wiki/make/persistence.md
+  s_d57778cd421df2::t_6f1341819a933f 54
+_vaults/figma-cli/wiki/make/status.md
+  s_d57778cd421df2::t_3c9449dfd2ccab 13
+_vaults/figma-cli/wiki/make/tracker-latency.md
+  s_273d4888efdc19::t_31aec2cd5ddac6 14,53,102,104
+_vaults/figma-cli/wiki/make/write-cost.md
+  s_d57778cd421df2::t_71dc2c2b677ece 27
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a340be8fcb7fe0aad2ed19c10dc8012d4d8bcf0f",
+  "prompts": {},
+  "sessions": {
+    "s_273d4888efdc19": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fd5-0c4b-73d3-b74e-5da177e7eb91",
+        "model": "gpt-6-sol"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    },
+    "s_d57778cd421df2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "88eec169-4f9f-42ec-8b50-57ef2aae68d9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    }
+  }
+}
