@@ -28,10 +28,10 @@ export async function requireClean(client, state, allowedPending = null) {
       new Set(state.pendingPaths).size !== state.pendingPaths.length) {
     throw new Error('AtomicAUI operation requires a clean saved git-mode Make version.');
   }
-  if (state.pendingPaths.every(path => allowedPending?.has(path))) return [];
+  if (!state.pendingPaths.length) return [];
   const status = await client.projectStatus({ pendingContent: true });
   const pending = classifyPending(status, [...(allowedPending ?? [])]);
-  if (JSON.stringify(status.persistence) !== JSON.stringify(state) || !pending.verified ||
+  if (JSON.stringify(status.persistence) !== JSON.stringify(state) ||
       pending.pendingPaths.some(path => !allowedPending?.has(path))) {
     throw new Error('AtomicAUI operation requires a clean saved git-mode Make version.');
   }
@@ -74,7 +74,7 @@ export async function releaseAtomicaui(client, { requestedVersion, breakingChang
   const kitPackage = Buffer.from(preRead.get('package.json').content);
   const scan = await client.inventoryVendor(ATOMICAUI_ROOT, { includeBytes: true });
   const stale = await releasePending(scan.state);
-  if (resume && (!scan.state.pendingCount || existingRelease.some(path => !scan.state.pendingPaths.includes(path)))) {
+  if (resume && (!scan.state.pendingCount || existingRelease.some(path => !scan.state.pendingPaths.includes(path) || stale.includes(path)))) {
     throw new Error(`AtomicAUI ${selected} is not an entirely unsaved release folder; immutable release refused.`);
   }
   const release = buildRelease({ inventory: scan.inventory, contents: scan.contents, kitPackage, version: selected, breakingChanges,

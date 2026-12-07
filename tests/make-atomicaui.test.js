@@ -49,7 +49,14 @@ test('AtomicAUI clean gate accepts a listed path only when its saved, working an
   const resumed = { ...state, pendingPaths: [release, STALE], pendingCount: 2 };
   client.projectStatus = async () => contentStatus(resumed, saved, new Map([...saved, [release, 'manifest']]));
   assert.deepEqual(await requireClean(client, resumed, new Set([release])), [STALE]);
+  assert.deepEqual(await requireClean(client, resumed, new Set([release, STALE])), [STALE],
+    'a resume that could own the path still learns it is saved content');
   await assert.rejects(requireClean(client, resumed), /clean saved git-mode/, 'unallowed release files are unsaved work');
+  client.projectStatus = async () => contentStatus(resumed, saved,
+    new Map([...saved, [release, 'manifest'], ['pnpm-lock.yaml', 'reinstalled']]));
+  assert.deepEqual(await requireClean(client, resumed, new Set([release, STALE])), [],
+    'with an unlisted working difference nothing is proven saved, so every listed path must be allowed');
+  await assert.rejects(requireClean(client, resumed, new Set([release])), /clean saved git-mode/);
 });
 
 // A kit whose saved version holds STALE while Make lists it. Writes are listed
@@ -106,6 +113,15 @@ test('an interrupted release resumes while Make lists a path proven saved', asyn
   assert.equal(result.releasePaths, release.output.size);
   assert.ok(!kit.writes.includes(firstPath));
   assert.deepEqual(kit.saves, [[...release.output.keys()].sort()]);
+});
+
+test('a resume refuses a release folder that is saved although Make still lists it', async () => {
+  const { inventory, contents, release } = fixture('7.0.0');
+  const kit = staleKit(release.output, [...release.output.keys()]);
+  for (const [path, bytes] of release.output) kit.saved.set(path, bytes);
+  kit.client.inventoryVendor = async () => ({ inventory, contents, state: kit.state });
+  await assert.rejects(releaseAtomicaui(kit.client, { requestedVersion: '7.0.0', resume: true }), /not an entirely unsaved release folder/);
+  assert.deepEqual([kit.writes, kit.saves], [[], []]);
 });
 
 // Release pre-write reads go through readRemoteFiles; read() would list the
@@ -456,6 +472,7 @@ test('interrupted release keeps a matching part, rewrites a mismatched part and 
   const firstPath = [...release.output.keys()][0];
   const manifestPath = 'public/atomicaui/7.0.0/manifest.json';
   const files = new Map([[firstPath, release.output.get(firstPath)], [manifestPath, Buffer.from('corrupted')], ['package.json', KIT_PACKAGE]]);
+  const saved = new Map([['package.json', KIT_PACKAGE]]);
   const state = { mode: 'git', hasBaseline: true, savedVersion: 'a'.repeat(40),
     pendingPaths: [firstPath, manifestPath], isLoading: false, error: false, pendingCount: 2 };
   const writes = [], saves = [], remoteBatches = [];
@@ -463,6 +480,7 @@ test('interrupted release keeps a matching part, rewrites a mismatched part and 
     fileKey: 'atomicaui-resume-fixture',
     projectMarker: async () => null,
     _driftState: async () => ({ state }),
+    projectStatus: async () => contentStatus(state, saved, files),
     files: async () => [...files.keys()].map(path => ({ kind: 'file', path })),
     ...remoteReader(files, remoteBatches),
     inventoryVendor: async () => ({ inventory, contents, state }),
@@ -595,12 +613,14 @@ test('solo add resumes only exact pending release files and saves them once', as
     ['src/main.tsx', Buffer.from("import App from './App'\n<App />\n")],
     ['package.json', Buffer.from(JSON.stringify({ dependencies: { react: '^19' }, devDependencies: {} }))],
   ]);
+  const saved = new Map([...files].filter(([path]) => path !== first));
   const state = { mode: 'git', hasBaseline: true, savedVersion: 'a'.repeat(40), pendingPaths: [first],
     isLoading: false, error: false, pendingCount: 1 };
   const saves = [], writes = [];
   const client = {
     fileKey: 'atomicaui-resume-solo-fixture', projectMarker: async () => null,
     _driftState: async () => ({ state }),
+    projectStatus: async () => contentStatus(state, saved, files),
     files: async () => [...files.keys()].map(path => ({ kind: 'file', path })),
     read: async path => ({ content: files.get(path).toString(), sha256: hash(files.get(path)) }),
     readRemoteFiles: async paths => new Map(paths.map(path => [path, { content: files.get(path).toString(), sha256: hash(files.get(path)) }])),
@@ -648,6 +668,26 @@ function soloPayload(version = '7.0.0', source = { 'src/index.ts': 'export const
   return { manifest: release.manifest, manifestSha256: hash(release.output.get(`public/atomicaui/${version}/manifest.json`)),
     files: contents, site: 'https://example.test' };
 }
+test('an interrupted solo upgrade resumes while Make still lists vendor files the add saved, VENDOR.json included', async () => {
+  const older = soloPayload('7.0.0', { 'src/index.ts': 'one\n', 'src/old.ts': 'old\n' });
+  const newer = soloPayload('7.0.1', { 'src/index.ts': 'two\n', 'src/new.ts': 'export const value = 1\n' });
+  const installed = soloMake(plainApp());
+  await installSoloRelease(installed.client, older, { mode: 'add' });
+  const savedFiles = new Map(installed.files);
+  const complete = soloMake(new Map(savedFiles));
+  await installSoloRelease(complete.client, newer, { mode: 'upgrade' });
+  const index = 'src/vendor/atomic-aui/src/index.ts', old = 'src/vendor/atomic-aui/src/old.ts';
+  const added = 'src/vendor/atomic-aui/src/new.ts', vendorPath = 'src/vendor/atomic-aui/VENDOR.json';
+  const files = new Map(savedFiles);
+  files.set(index, complete.files.get(index));
+  const make = soloMake(files, [index, old, vendorPath], savedFiles);
+  const result = await installSoloRelease(make.client, newer, { mode: 'upgrade', resume: true });
+  assert.deepEqual([result.report.from, result.report.removed], ['7.0.0', ['src/old.ts']]);
+  assert.deepEqual([...make.writes].sort(), [added, old, vendorPath].sort());
+  assert.equal(make.writes.at(-1), vendorPath);
+  assert.deepEqual([...make.files.keys()].sort(), [...complete.files.keys()].sort());
+  for (const [path, value] of complete.files) assert.ok(make.files.get(path).equals(value), path);
+});
 function soloMake(files, pendingPaths = [], saved = new Map(files)) {
   const state = { mode: 'git', hasBaseline: true, savedVersion: 'a'.repeat(40), pendingPaths: [...pendingPaths],
     isLoading: false, error: false, pendingCount: pendingPaths.length };
@@ -661,6 +701,7 @@ function soloMake(files, pendingPaths = [], saved = new Map(files)) {
   const client = {
     fileKey: 'atomicaui-solo-resume', projectMarker: async () => null,
     _driftState: async () => ({ state }),
+    projectStatus: async () => contentStatus(state, saved, files),
     files: async () => [...files.keys()].map(path => ({ kind: 'file', path })),
     read: async path => ({ content: files.get(path).toString(), sha256: hash(files.get(path)) }),
     readRemoteFiles: async paths => new Map(paths.map(path => [path, { content: files.get(path).toString(), sha256: hash(files.get(path)) }])),

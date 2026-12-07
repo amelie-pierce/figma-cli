@@ -318,6 +318,30 @@ test('a listed path edited before the save refuses before createVersion', async 
   }
 });
 
+test('a save whose expected path is unchanged from the saved version proves only the other listed path', async () => {
+  const other = 'src/App.tsx';
+  const appBlob = gitBlobSha(Buffer.from('app'));
+  const listed = [stalePath, other];
+  const before = { ...pendingFixture(), persistence: state(listed) };
+  before.makeFlat.set(other, { blob: appBlob, mode: '100644' });
+  before.workingFlat.set(other, { blob: appBlob, mode: '100644' });
+  before.pendingVfsBlobs.set(other, appBlob);
+  let saved = false;
+  const { client } = fakeClient({ paths: listed, status: before });
+  client._driftState = async () => ({ state: saved ? { ...state(), savedVersion: next } : state(listed) });
+  const actions = [];
+  client._durable = async action => {
+    actions.push(action);
+    if (action.type === 'read') return { exists: true, content: 'saved' };
+    if (action.type === 'save') { saved = true; return { id: 'version-id', versionNumber: 6, gitSha: next }; }
+    throw new Error(`unexpected ${action.type}`);
+  };
+  const result = await client.saveVersion('Save', [other]);
+  assert.deepEqual(actions.find(action => action.type === 'save').expectedPaths, listed);
+  assert.deepEqual(actions.filter(action => action.type === 'read').map(action => action.path), [stalePath]);
+  assert.deepEqual(result.changedFiles, listed);
+});
+
 test('save refuses an empty expected set before connecting to Make', () => {
   const { client, calls } = fakeClient();
   assert.throws(() => client.saveVersion('Empty', []), /exact expected changed-file set/);

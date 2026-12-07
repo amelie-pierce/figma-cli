@@ -2,9 +2,9 @@
 // verification. Make may list checkpoint additions forever after a restart.
 // This is a read-only interpretation of Make's tracker. A stable, complete
 // saved-version inventory must show every path whose saved and working entries
-// differ among `expectedPaths`; otherwise nothing is verified. A listed path
-// outside them is stale only when its saved and working blob and mode are equal
-// and the client VFS (`pendingVfsBlobs`, read by projectStatus with
+// differ among `expectedPaths`; otherwise nothing is verified. A listed path,
+// expected or not, is stale only when its saved and working blob and mode are
+// equal and the client VFS (`pendingVfsBlobs`, read by projectStatus with
 // pendingContent) holds the saved blob.
 export function classifyPending(status, expectedPaths = []) {
   const state = status?.persistence;
@@ -20,7 +20,7 @@ export function classifyPending(status, expectedPaths = []) {
   const same = path => saved.has(path) && working.has(path) &&
     saved.get(path).blob === working.get(path).blob && saved.get(path).mode === working.get(path).mode;
   if ([...new Set([...saved.keys(), ...working.keys()])].some(path => !expected.has(path) && !same(path))) return unknown;
-  const stalePaths = raw.filter(path => !expected.has(path) && same(path) &&
+  const stalePaths = raw.filter(path => same(path) &&
     status.pendingVfsBlobs instanceof Map && status.pendingVfsBlobs.get(path) === saved.get(path).blob);
   return { pendingPaths: raw.filter(path => !stalePaths.includes(path)), stalePaths, verified: true };
 }
