@@ -1,0 +1,24 @@
+src/make-client.js
+  s_9fcc548057d613::t_1458f7c9eb7ce5 1501-1504,1539-1542
+tests/make-durable.test.js
+  s_9fcc548057d613::t_1458f7c9eb7ce5 294-297,336-341
+  s_9fcc548057d613::t_54a52616e8a12b 342-343
+REFERENCE.md
+  s_9fcc548057d613::t_1458f7c9eb7ce5 318-321
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "592317f9f9e09d584460a8cd1fe45896c066d61c",
+  "prompts": {},
+  "sessions": {
+    "s_9fcc548057d613": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8ae0eb03-f9d8-4134-a8bd-dfb2a725d3f5",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    }
+  }
+}
