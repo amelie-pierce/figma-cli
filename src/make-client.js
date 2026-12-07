@@ -1495,38 +1495,68 @@ export class MakeClient {
     return files;
   }
 
+  async _vfsBlobs(paths, deadline) {
+    const blobs = new Map();
+    for (const path of paths) {
+      let vfs = null;
+      try { vfs = await this._durable({ type: 'read', path }, deadline); } catch {}
+      blobs.set(path, vfs?.exists === true && typeof vfs.content === 'string' ? gitBlobSha(Buffer.from(vfs.content)) : null);
+    }
+    return blobs;
+  }
+
   saveVersion(title, expectedPaths) {
     saveRequest(title, expectedPaths);
-    return this._operation(async deadline => {
+    return this._saveVersion(title, expectedPaths);
+  }
+
+  async _saveVersion(title, expectedPaths) {
+    let proof = null;
+    let saved = null;
+    let residue = null;
+    const created = cause => {
+      const error = new Error(`Make version ${saved.versionNumber} (${saved.gitSha}) was created but the clean baseline or unlisted-file read-back was not observed: ${cause.message}. Do not retry the save.`);
+      error.version = saved;
+      return error;
+    };
+    const attempt = () => this._operation(async deadline => {
       const ui = await this._ensureCode(deadline);
       if (ui.busy || ui.offline || ui.readOnly === true) throw new Error('Make editor is busy, offline or read-only.');
       const initial = requireGitMode((await this._driftState(deadline)).state);
+      const stale = proof?.savedVersion === initial.savedVersion ? [...proof.blobs.keys()] : [];
       // Foreign paths are never a settling condition for a save.
-      if (initial.pendingPaths.some(path => !expectedPaths.includes(path))) requireExactPending(initial, expectedPaths);
-      const before = await this._settleTracker(initial, expectedPaths, deadline,
-        { optionalPaths: UNLISTED_PERSISTED_PATHS, initial });
-      const { listed: changedFiles, unlisted } = requireExactPending(before, expectedPaths);
+      if (initial.pendingPaths.some(path => !expectedPaths.includes(path) && !stale.includes(path))) {
+        if (!proof) return null;
+        requireExactPending(initial, [...expectedPaths, ...stale]);
+      }
+      const before = await this._settleTracker(initial, [...expectedPaths, ...stale], deadline,
+        { optionalPaths: [...UNLISTED_PERSISTED_PATHS, ...stale], initial });
+      const listedStale = stale.filter(path => before.pendingPaths.includes(path));
+      const { listed: changedFiles, unlisted } = requireExactPending(before, [...expectedPaths, ...listedStale]);
       const unlistedFiles = await this._unlistedSnapshot(unlisted, deadline);
+      const vfs = await this._vfsBlobs(listedStale, deadline);
+      const edited = listedStale.filter(path => vfs.get(path) !== proof.blobs.get(path));
+      if (edited.length) throw new Error(`Make lists ${JSON.stringify(edited)} as pending and its client VFS does not hold the saved content; version refused.`);
       let version;
       try { version = await this._durable({ type: 'save', title, expectedPaths: changedFiles, expectedGitSha: before.savedVersion }, deadline); }
       catch (cause) { throw new Error(`Make version outcome is uncertain: ${cause.message}. Inspect versions before retrying.`); }
       if (version?.refused) throw new Error(version.refused);
       if (typeof version?.id !== 'string' || !version.id || !Number.isSafeInteger(version.versionNumber) ||
           !/^[a-f0-9]{40}$/.test(version.gitSha || '')) throw new Error('Make version response is incomplete; inspect versions before retrying.');
-      const saved = { fileKey: this.fileKey, title, versionId: version.id, versionNumber: version.versionNumber,
+      saved = { fileKey: this.fileKey, title, versionId: version.id, versionNumber: version.versionNumber,
         gitSha: version.gitSha, previousGitSha: before.savedVersion, changedFiles,
         ...(unlistedFiles.length ? { unlistedFiles } : {}) };
       try {
+        let since;
         for (;;) {
           const after = (await this._driftState(deadline)).state;
-          if (after?.mode === 'git' && after.hasBaseline && !after.isLoading && !after.error &&
-              after.savedVersion === version.gitSha) {
-            if (after.pendingCount === 0) break;
-            const status = await this.projectStatus();
-            const pending = classifyPending(status);
-            if (JSON.stringify(status.persistence) === JSON.stringify(after) &&
-                pending.verified && pending.pendingPaths.length === 0) break;
-          }
+          const ready = after?.mode === 'git' && after.hasBaseline && !after.isLoading && !after.error &&
+            after.savedVersion === version.gitSha;
+          if (ready && after.pendingCount === 0) { residue = null; break; }
+          const left = ready && Array.isArray(after.pendingPaths) && after.pendingCount === after.pendingPaths.length &&
+            after.pendingPaths.every(path => changedFiles.includes(path)) ? JSON.stringify(after.pendingPaths) : null;
+          if (left !== residue) { residue = left; since = Date.now(); }
+          else if (left && Date.now() - since >= 2000) break;
           await this._bounded(() => new Promise(resolve => setTimeout(resolve, 100)), deadline);
         }
         if (!unlistedFiles.length) return { ...saved, verification: 'saved-version-clean-pending' };
@@ -1535,12 +1565,25 @@ export class MakeClient {
           throw new Error(`unlisted files changed across the save: ${unlisted.join(', ')}`);
         }
         return { ...saved, verification: 'saved-version-clean-pending; unlisted-post-save-read-matched' };
-      } catch (cause) {
-        const error = new Error(`Make version ${version.versionNumber} (${version.gitSha}) was created but the clean baseline or unlisted-file read-back was not observed: ${cause.message}. Do not retry the save.`);
-        error.version = saved;
-        throw error;
-      }
+      } catch (cause) { throw created(cause); }
     });
+    let result = await attempt();
+    if (result === null) {
+      const status = await this.projectStatus({ pendingContent: true });
+      const pending = classifyPending(status, expectedPaths);
+      proof = { savedVersion: status.persistence?.savedVersion,
+        blobs: new Map(pending.stalePaths.map(path => [path, status.makeFlat.get(path).blob])) };
+      result = await attempt();
+    }
+    if (!residue) return result;
+    try {
+      const status = await this.projectStatus({ pendingContent: true });
+      const pending = classifyPending(status);
+      if (status.persistence?.savedVersion !== saved.gitSha || !pending.verified || pending.pendingPaths.length) {
+        throw new Error(`Make still lists ${JSON.stringify(status.persistence?.pendingPaths ?? null)} without a saved-content match`);
+      }
+      return result;
+    } catch (cause) { throw created(cause); }
   }
 
   // The first version of a git-mode file that has never been saved. Make lists
@@ -1989,7 +2032,7 @@ export class MakeClient {
     return this._retryClosedSocket(() => this._retryTrackerInventory(() => this._projectStatus(options)));
   }
 
-  async _projectStatus({ classifyText = false, savedInventory = false, savedProtected } = {}) {
+  async _projectStatus({ classifyText = false, savedInventory = false, savedProtected, pendingContent = false } = {}) {
     if (savedInventory && typeof savedProtected !== 'function') throw new Error('Saved inventory requires a protected-path matcher.');
     const git = await this._operation(async deadline => {
       const state = (await this._driftState(deadline)).state;
@@ -2042,6 +2085,14 @@ export class MakeClient {
     const isLfs = lfsMatcher(scan.contents.get('.gitattributes')?.toString('utf8'));
     const working = workingFlat(scan.inventory, git.flat);
     const lfsPaths = [...new Set([...scan.inventory.keys(), ...git.flat.keys()])].filter(isLfs).sort();
+    const candidates = pendingContent && git.treeSource === 'saved-version' && Array.isArray(scan.state?.pendingPaths)
+      ? scan.state.pendingPaths.filter(path => working.has(path) && git.flat.get(path)?.blob === working.get(path).blob) : [];
+    const pendingVfsBlobs = candidates.length ? await this._operation(async deadline => {
+      const blobs = await this._vfsBlobs(candidates, deadline);
+      const after = (await this._driftState(deadline)).state;
+      if (JSON.stringify(after) !== JSON.stringify(scan.state)) throw inventoryChanged('Make state changed while reading pending content.', scan.state, after);
+      return blobs;
+    }) : new Map();
     return { persistence: scan.state, history: git.history, head: git.head, headRef: git.headRef,
       checkpoint: git.checkpoint,
       makeTree: git.tree, treeSource: git.treeSource,
@@ -2050,6 +2101,7 @@ export class MakeClient {
       workingSha256: new Map([...scan.inventory].map(([path, file]) => [path, file.sha256])),
       workingBytes: new Map([...scan.inventory].map(([path, file]) => [path, file.bytes])),
       ...(savedInventory ? { savedSha256: git.savedSha256, savedBlobs: git.savedBlobs } : {}),
+      ...(pendingContent ? { pendingVfsBlobs } : {}),
       ...(classifyText ? { workingText: new Map([...scan.inventory].map(([path, file]) => [path, file.text])) } : {}),
       excluded: scan.excluded, excludeSource: scan.excludeSource, lfsPaths, isLfs,
       markerBytes: scan.contents.get(PROJECT_MARKER) ?? null, batches: scan.batches };

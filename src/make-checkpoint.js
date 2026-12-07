@@ -1,31 +1,28 @@
 // The one saved-baseline decision for deploy readiness, save settlement and
 // verification. Make may list checkpoint additions forever after a restart.
-// This is a read-only interpretation of Make's tracker. A listed path is stale
-// only when a stable, complete saved-version inventory proves the entire
-// working tree and that path's type, mode and content equal the saved tree.
-export function classifyPending(status) {
+// This is a read-only interpretation of Make's tracker. A stable, complete
+// saved-version inventory must show every path whose saved and working entries
+// differ among `expectedPaths`; otherwise nothing is verified. A listed path
+// outside them is stale only when its saved and working blob and mode are equal
+// and the client VFS (`pendingVfsBlobs`, read by projectStatus with
+// pendingContent) holds the saved blob.
+export function classifyPending(status, expectedPaths = []) {
   const state = status?.persistence;
   const raw = state?.pendingPaths;
   const valid = state?.mode === 'git' && state.hasBaseline && /^[a-f0-9]{40}$/.test(state.savedVersion || '') &&
     !state.isLoading && !state.error && Array.isArray(raw) && state.pendingCount === raw.length &&
     new Set(raw).size === raw.length && raw.every(path => typeof path === 'string' && path.length > 0);
-  const unknown = { rawPendingPaths: raw ?? null, pendingPaths: raw ?? null, stalePaths: [],
-    entries: Array.isArray(raw) ? raw.map(path => ({ path, classification: 'unverified' })) : [],
-    verified: false };
+  const unknown = { pendingPaths: raw ?? null, stalePaths: [], verified: false };
   if (!valid || status.treeSource !== 'saved-version' || status.savedMissing ||
       !(status.makeFlat instanceof Map) || !(status.workingFlat instanceof Map)) return unknown;
   const saved = status.makeFlat, working = status.workingFlat;
-  const entries = raw.map(path => ({ path, classification:
-    !saved.has(path) || !working.has(path) ? 'content-different'
-      : saved.get(path)?.blob === working.get(path)?.blob && saved.get(path)?.mode === working.get(path)?.mode
-        ? 'content-equal' : 'content-different' }));
-  if (!status.makeTree || status.makeTree !== status.workingTree ||
-      saved.size !== working.size || [...saved].some(([path, entry]) =>
-    !working.has(path) || entry.blob !== working.get(path)?.blob ||
-    entry.mode !== working.get(path)?.mode)) return { ...unknown, entries };
-  const stalePaths = entries.filter(item => item.classification === 'content-equal').map(item => item.path);
-  return { rawPendingPaths: raw, pendingPaths: raw.filter(path => !stalePaths.includes(path)),
-    stalePaths, entries, verified: true };
+  const expected = new Set(expectedPaths);
+  const same = path => saved.has(path) && working.has(path) &&
+    saved.get(path).blob === working.get(path).blob && saved.get(path).mode === working.get(path).mode;
+  if ([...new Set([...saved.keys(), ...working.keys()])].some(path => !expected.has(path) && !same(path))) return unknown;
+  const stalePaths = raw.filter(path => !expected.has(path) && same(path) &&
+    status.pendingVfsBlobs instanceof Map && status.pendingVfsBlobs.get(path) === saved.get(path).blob);
+  return { pendingPaths: raw.filter(path => !stalePaths.includes(path)), stalePaths, verified: true };
 }
 
 export function savedCheckpointAdds(status) {

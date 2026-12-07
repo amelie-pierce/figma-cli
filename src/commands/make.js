@@ -223,7 +223,7 @@ target(make.command('status').description('Read-only project status: Make saved 
     '\nExit codes: 0 all read and nothing needs attention; 1 the status could not be read' +
     '\n(Make or GitHub error); 2 read completely, with attention items listed.')
   .action(options => withClient(options, async client => {
-    const make = await client.projectStatus();
+    const make = await client.projectStatus({ pendingContent: true });
     const marker = parseMarker(make.markerBytes, client.fileKey);
     let github;
     let githubError;

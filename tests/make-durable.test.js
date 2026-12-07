@@ -18,23 +18,27 @@ const state = (paths = []) => ({ mode: 'git', hasBaseline: true, savedVersion: b
   pendingCount: paths.length, pendingPaths: paths, isLoading: false, error: false });
 
 const stalePath = 'guidelines/components/contained-image.md';
-function pendingFixture({ changed = false, missing = false, extra = false, checkpoint = false } = {}) {
+const releasePath = 'public/atomicaui/7.1.1/manifest.json';
+function pendingFixture({ changed = false, missing = false, extra = false, checkpoint = false, vfs = 'saved',
+  pending = [stalePath], written = [] } = {}) {
   const blob = gitBlobSha(Buffer.from('saved'));
   const saved = new Map([[stalePath, { blob, mode: '100644' }]]);
   const working = new Map([[stalePath, { blob: changed ? gitBlobSha(Buffer.from('edit')) : blob, mode: '100644' }]]);
   if (missing) saved.delete(stalePath);
   if (extra) working.set('src/foreign.ts', { blob: gitBlobSha(Buffer.from('foreign')), mode: '100644' });
-  return { persistence: { ...state([stalePath]), savedVersion: next }, makeFlat: saved, workingFlat: working,
+  for (const path of written) working.set(path, { blob: gitBlobSha(Buffer.from(`release ${path}`)), mode: '100644' });
+  return { persistence: { ...state(pending), savedVersion: next }, makeFlat: saved, workingFlat: working,
     makeTree: treeOf(saved), workingTree: treeOf(working), treeSource: 'saved-version', savedMissing: false,
+    pendingVfsBlobs: new Map(vfs === null ? [] : [[stalePath, gitBlobSha(Buffer.from(vfs))]]),
     head: checkpoint ? base : next, ...(checkpoint ? { headRef: 'ref: refs/heads/main',
       checkpoint: { sourceCommit: base, activeRef: 'refs/heads/main' } } : {}) };
 }
 
-test('a saved pending path is stale only with complete, equal saved and working content', () => {
+test('a saved pending path is stale only with complete, equal saved, working and client VFS content', () => {
   for (const checkpoint of [false, true]) {
     const equal = classifyPending(pendingFixture({ checkpoint }));
     assert.equal(equal.verified, true);
-    assert.deepEqual(equal.entries, [{ path: stalePath, classification: 'content-equal' }]);
+    assert.deepEqual(equal.stalePaths, [stalePath]);
     assert.deepEqual(equal.pendingPaths, []);
   }
   for (const variation of [{ changed: true }, { missing: true }, { extra: true }]) {
@@ -42,17 +46,33 @@ test('a saved pending path is stale only with complete, equal saved and working 
     assert.deepEqual(pending.pendingPaths, [stalePath]);
     assert.equal(pending.verified, false);
   }
+  for (const vfs of ['edit', null]) {
+    const unsavedInEditor = classifyPending(pendingFixture({ vfs }));
+    assert.deepEqual(unsavedInEditor.pendingPaths, [stalePath], 'a client VFS edit the sandbox has not caught up with stays pending');
+    assert.deepEqual(unsavedInEditor.stalePaths, []);
+  }
   const absentWorking = pendingFixture();
   absentWorking.workingFlat.delete(stalePath);
   absentWorking.workingTree = treeOf(absentWorking.workingFlat);
   assert.deepEqual(classifyPending(absentWorking).pendingPaths, [stalePath]);
   const missingObject = pendingFixture();
   missingObject.savedMissing = true;
-  assert.equal(classifyPending(missingObject).entries[0].classification, 'unverified');
+  assert.equal(classifyPending(missingObject).verified, false);
   const modeChanged = pendingFixture();
   modeChanged.workingFlat.get(stalePath).mode = '100755';
   modeChanged.workingTree = treeOf(modeChanged.workingFlat);
   assert.deepEqual(classifyPending(modeChanged).pendingPaths, [stalePath]);
+});
+
+test('with unsaved expected writes, a stale path is proven by its own saved and working content', () => {
+  const written = classifyPending(pendingFixture({ pending: [stalePath, releasePath], written: [releasePath] }), [releasePath]);
+  assert.deepEqual(written, { pendingPaths: [releasePath], stalePaths: [stalePath], verified: true });
+  assert.equal(classifyPending(pendingFixture({ pending: [stalePath, releasePath], written: [releasePath] })).verified, false,
+    'the same writes are a working difference when nothing expects them');
+  const foreign = classifyPending(pendingFixture({ pending: [stalePath, releasePath], written: [releasePath], extra: true }), [releasePath]);
+  assert.equal(foreign.verified, false, 'an unlisted working difference outside the expected set is never verified');
+  const edited = classifyPending(pendingFixture({ pending: [stalePath, releasePath], written: [releasePath], changed: true }), [releasePath]);
+  assert.equal(edited.verified, false);
 });
 
 // A write or delete must never click a file in Make's editor: the client's
@@ -72,11 +92,21 @@ function mountEditor(client, editor, content) {
   return actions;
 }
 
-function fakeClient({ original = null, paths = [], post = state(paths), version } = {}) {
+function fakeClient({ original = null, paths = [], post = state(paths), version, status } = {}) {
   const calls = [];
   const client = new MakeClient({ transport: { close() {} }, timeoutMs: 5000 });
   client.fileKey = 'ScratchKey';
-  client._operation = fn => fn(Date.now() + 5000);
+  // As in production, a second operation is refused while one is running.
+  let running = false;
+  client._operation = async fn => {
+    if (running) throw new Error('A Make operation is already running on this client.');
+    running = true;
+    try { return await fn(Date.now() + 5000); } finally { running = false; }
+  };
+  client.projectStatus = options => client._operation(async () => {
+    calls.push(['projectStatus', options]);
+    return typeof status === 'function' ? status() : status ?? { persistence: post };
+  });
   client._ensureCode = async () => ({ busy: false, offline: false, readOnly: false });
   client._driftState = async () => ({ state: post });
   client._sourceTree = async () => [{ kind: 'folder', path: 'src' }];
@@ -217,16 +247,75 @@ test('save records Make version ID, git SHA and expected changed files', async (
   assert.deepEqual(calls.filter(call => call[0] === 'save'), [['save', 'Saved']]);
 });
 
+// Make saved the new file and kept listing it (AtomicAUI 7.1.1). The read-back
+// leaves the save operation before it inventories content, so the real
+// one-operation-at-a-time rule holds.
 test('save finishes when a newly saved file remains in Make pending but matches the saved tree', async () => {
-  const { client } = fakeClient({ paths: [stalePath],
+  const { client, calls } = fakeClient({ paths: [stalePath], status: () => pendingFixture({ checkpoint: true }),
     version: { id: 'version-id', versionNumber: 4, gitSha: next } });
   let reads = 0;
   client._driftState = async () => ({ state: reads++ === 0 ? state([stalePath]) :
     { ...state([stalePath]), savedVersion: next } });
-  client.projectStatus = async () => pendingFixture({ checkpoint: true });
   const result = await client.saveVersion('Saved', [stalePath]);
   assert.equal(result.verification, 'saved-version-clean-pending');
   assert.equal(result.gitSha, next);
+  assert.deepEqual(calls.filter(call => call[0] === 'projectStatus'), [['projectStatus', { pendingContent: true }]]);
+});
+
+test('save reports a created version whose kept pending file differs from the saved content', async () => {
+  const { client } = fakeClient({ paths: [stalePath], status: () => pendingFixture({ checkpoint: true, vfs: 'edit' }),
+    version: { id: 'version-id', versionNumber: 4, gitSha: next } });
+  let reads = 0;
+  client._driftState = async () => ({ state: reads++ === 0 ? state([stalePath]) :
+    { ...state([stalePath]), savedVersion: next } });
+  const error = await client.saveVersion('Saved', [stalePath]).catch(cause => cause);
+  assert.match(error.message, new RegExp(`version 4 \\(${next}\\) was created.*without a saved-content match`));
+  assert.equal(error.version.gitSha, next);
+});
+
+// A release writes new files while Make still lists a path it already saved.
+function staleSave({ workingP = 'saved', vfsP = 'saved', liveP = vfsP } = {}) {
+  const pending = [stalePath, releasePath];
+  const before = { ...pendingFixture({ pending, written: [releasePath], changed: workingP !== 'saved', vfs: vfsP }),
+    persistence: state(pending) };
+  const after = pendingFixture({ written: [releasePath] });
+  after.makeFlat = new Map(after.workingFlat);
+  after.makeTree = treeOf(after.makeFlat);
+  let saved = false;
+  const { client } = fakeClient({ paths: pending, status: () => (saved ? after : before),
+    version: { id: 'version-id', versionNumber: 5, gitSha: next } });
+  client._driftState = async () => ({ state: saved ? { ...state([stalePath]), savedVersion: next } : state(pending) });
+  const actions = [];
+  client._durable = async action => {
+    actions.push(action);
+    if (action.type === 'read' && action.path === stalePath) return { exists: true, content: liveP };
+    if (action.type === 'save') { saved = true; return { id: 'version-id', versionNumber: 5, gitSha: next }; }
+    throw new Error(`unexpected ${action.type}`);
+  };
+  return { client, actions };
+}
+
+test('a release save sends Make its exact pending list when a listed path is re-verified as saved content', async () => {
+  const { client, actions } = staleSave();
+  // After the save Make keeps listing the path, as it did after AtomicAUI 7.1.1.
+  const result = await client.saveVersion('AtomicAUI 7.1.1 library release', [releasePath]);
+  const save = actions.find(action => action.type === 'save');
+  assert.deepEqual(save.expectedPaths, [stalePath, releasePath], 'createVersion is sent the list Make shows');
+  assert.equal(save.expectedGitSha, base);
+  assert.deepEqual(result.changedFiles, [stalePath, releasePath]);
+  assert.equal(result.verification, 'saved-version-clean-pending');
+  const reads = actions.filter(action => action.type === 'read').map(action => action.path);
+  assert.deepEqual(reads, [stalePath], 'the client VFS is read again immediately before createVersion');
+  assert.ok(actions.findIndex(action => action.type === 'read') < actions.findIndex(action => action.type === 'save'));
+});
+
+test('a listed path edited before the save refuses before createVersion', async () => {
+  for (const edit of [{ workingP: 'edit' }, { vfsP: 'edit' }, { liveP: 'edit' }]) {
+    const { client, actions } = staleSave(edit);
+    await assert.rejects(client.saveVersion('AtomicAUI 7.1.1 library release', [releasePath]),
+      edit.liveP ? /client VFS does not hold the saved content; version refused/ : /unrelated or missing pending changes/);
+    assert.equal(actions.some(action => action.type === 'save'), false, JSON.stringify(edit));
+  }
 });
 
 test('save refuses an empty expected set before connecting to Make', () => {

@@ -28,13 +28,14 @@ export async function requireClean(client, state, allowedPending = null) {
       new Set(state.pendingPaths).size !== state.pendingPaths.length) {
     throw new Error('AtomicAUI operation requires a clean saved git-mode Make version.');
   }
-  if (state.pendingPaths.every(path => allowedPending?.has(path))) return;
-  const status = await client.projectStatus();
-  const pending = classifyPending(status);
+  if (state.pendingPaths.every(path => allowedPending?.has(path))) return [];
+  const status = await client.projectStatus({ pendingContent: true });
+  const pending = classifyPending(status, [...(allowedPending ?? [])]);
   if (JSON.stringify(status.persistence) !== JSON.stringify(state) || !pending.verified ||
       pending.pendingPaths.some(path => !allowedPending?.has(path))) {
     throw new Error('AtomicAUI operation requires a clean saved git-mode Make version.');
   }
+  return pending.stalePaths;
 }
 async function withMake(file, fn) {
   const client = new MakeClient({ timeoutMs: 120000 });
@@ -72,7 +73,7 @@ export async function releaseAtomicaui(client, { requestedVersion, breakingChang
   if (resume && !existingRelease.length) throw new Error(`AtomicAUI ${selected} has no interrupted release to resume.`);
   const kitPackage = Buffer.from(preRead.get('package.json').content);
   const scan = await client.inventoryVendor(ATOMICAUI_ROOT, { includeBytes: true });
-  await releasePending(scan.state);
+  const stale = await releasePending(scan.state);
   if (resume && (!scan.state.pendingCount || existingRelease.some(path => !scan.state.pendingPaths.includes(path)))) {
     throw new Error(`AtomicAUI ${selected} is not an entirely unsaved release folder; immutable release refused.`);
   }
@@ -83,7 +84,7 @@ export async function releaseAtomicaui(client, { requestedVersion, breakingChang
   const expected = [...output.keys()].sort();
   const expectedSet = new Set(expected);
   if (resume && (existingRelease.some(path => !expectedSet.has(path)) ||
-      scan.state.pendingPaths.some(path => !expectedSet.has(path)))) {
+      scan.state.pendingPaths.some(path => !expectedSet.has(path) && !stale.includes(path)))) {
     throw new Error('Interrupted AtomicAUI release contains an unexpected path.');
   }
   const completed = [];
@@ -386,9 +387,9 @@ export async function installSoloRelease(client, release, { mode, resume = false
   const ownPath = path => insideVendor(path) || appPaths.includes(path);
   const allowed = state => resume && Array.isArray(state?.pendingPaths) ? new Set(state.pendingPaths.filter(ownPath)) : null;
   const pending = (await client._driftState(Date.now() + 120000)).state;
-  await requireClean(client, pending, allowed(pending));
-  if (resume && !pending.pendingCount) throw new Error(`No interrupted AtomicAUI ${mode} exists to resume.`);
-  const pendingSet = new Set(pending.pendingPaths);
+  const stale = await requireClean(client, pending, allowed(pending));
+  const pendingSet = new Set(pending.pendingPaths.filter(path => !stale.includes(path)));
+  if (resume && !pendingSet.size) throw new Error(`No interrupted AtomicAUI ${mode} exists to resume.`);
   const differs = path => { throw new Error(`Interrupted AtomicAUI ${mode} differs from the verified release: ${path}`); };
   const names = fileNames(await client.files());
   const hasVendor = [...names].some(insideVendor);
