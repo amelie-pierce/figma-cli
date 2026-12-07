@@ -1570,7 +1570,7 @@ export class MakeClient {
     let result = await attempt();
     if (result === null) {
       const status = await this.projectStatus({ pendingContent: true });
-      const pending = classifyPending(status, expectedPaths);
+      const pending = classifyPending(status);
       proof = { savedVersion: status.persistence?.savedVersion,
         blobs: new Map(pending.stalePaths.filter(path => !expectedPaths.includes(path))
           .map(path => [path, status.makeFlat.get(path).blob])) };

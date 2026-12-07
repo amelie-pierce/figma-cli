@@ -193,19 +193,21 @@ const listedStatus = ({ working = savedBlob, vfs = savedBlob, persistence = list
   pendingVfsBlobs: new Map([[listedPath, vfs]]),
 });
 
-test('drift accepts a listed path whose saved, working and client VFS content match', async () => {
-  const { result } = await driftWith({ state: listed }, listedStatus());
-  assert.equal(result.ok, true);
-  assert.equal(driftExitCode(result), 0);
-  assert.deepEqual(result.pendingPaths, []);
-  assert.deepEqual(result.stalePendingPaths, [listedPath]);
-  assert.equal(result.persistence.pendingCount, 1);
+test('drift accepts a listed path whose own saved, working and client VFS content match', async () => {
+  for (const status of [listedStatus(), listedStatus({ extra: 'pnpm-lock.yaml' })]) {
+    const { result } = await driftWith({ state: listed }, status);
+    assert.equal(result.ok, true);
+    assert.equal(driftExitCode(result), 0);
+    assert.deepEqual(result.pendingPaths, []);
+    assert.deepEqual(result.stalePendingPaths, [listedPath]);
+    assert.equal(result.persistence.pendingCount, 1);
+  }
 });
 
 test('drift still refuses an edited, unverified or moved listed path', async () => {
   for (const status of [
     listedStatus({ working: editedBlob }), listedStatus({ vfs: editedBlob }),
-    listedStatus({ extra: 'src/Other.tsx' }), { ...listedStatus(), treeSource: 'sandbox-head' },
+    listedStatus({ vfs: editedBlob, extra: 'pnpm-lock.yaml' }), { ...listedStatus(), treeSource: 'sandbox-head' },
     listedStatus({ persistence: { ...listed, savedVersion: 'b'.repeat(40) } }),
   ]) {
     const { result } = await driftWith({ state: listed }, status);

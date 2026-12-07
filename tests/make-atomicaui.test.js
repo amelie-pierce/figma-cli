@@ -52,10 +52,11 @@ test('AtomicAUI clean gate accepts a listed path only when its saved, working an
   assert.deepEqual(await requireClean(client, resumed, new Set([release, STALE])), [STALE],
     'a resume that could own the path still learns it is saved content');
   await assert.rejects(requireClean(client, resumed), /clean saved git-mode/, 'unallowed release files are unsaved work');
-  client.projectStatus = async () => contentStatus(resumed, saved,
-    new Map([...saved, [release, 'manifest'], ['pnpm-lock.yaml', 'reinstalled']]));
-  assert.deepEqual(await requireClean(client, resumed, new Set([release, STALE])), [],
-    'with an unlisted working difference nothing is proven saved, so every listed path must be allowed');
+  const reinstalled = new Map([...saved, [release, 'manifest'], ['pnpm-lock.yaml', 'reinstalled']]);
+  client.projectStatus = async () => contentStatus(resumed, saved, reinstalled);
+  assert.deepEqual(await requireClean(client, resumed, new Set([release])), [STALE],
+    'an unlisted lockfile Make reinstalled neither proves nor blocks the listed path');
+  client.projectStatus = async () => contentStatus(resumed, saved, reinstalled, new Map([...reinstalled, [STALE, 'designer edit']]));
   await assert.rejects(requireClean(client, resumed, new Set([release])), /clean saved git-mode/);
 });
 
@@ -122,6 +123,95 @@ test('a resume refuses a release folder that is saved although Make still lists 
   kit.client.inventoryVendor = async () => ({ inventory, contents, state: kit.state });
   await assert.rejects(releaseAtomicaui(kit.client, { requestedVersion: '7.0.0', resume: true }), /not an entirely unsaved release folder/);
   assert.deepEqual([kit.writes, kit.saves], [[], []]);
+});
+
+// Make's page behind the real MakeClient save path: its pending tracker, the
+// working files, the client VFS and createVersion. Make keeps listing STALE
+// after every save, as it did after AtomicAUI 7.1.1. Each save attempt first
+// runs the next `onSaveAttempt` step.
+function releasePage() {
+  const files = new Map([['package.json', KIT_PACKAGE], [STALE, Buffer.from('saved guide')]]);
+  const page = { files, saved: new Map(files), vfs: new Map(files), busy: false, created: [], onSaveAttempt: [],
+    state: { mode: 'git', hasBaseline: true, savedVersion: 'a'.repeat(40), pendingPaths: [STALE], pendingCount: 1,
+      isLoading: false, error: false } };
+  const client = new MakeClient({ transport: { close() {} }, timeoutMs: 5000 });
+  client.fileKey = 'atomicaui-release-page';
+  let running = false;
+  client._operation = async fn => {
+    if (running) throw new Error('A Make operation is already running on this client.');
+    running = true;
+    try { return await fn(Date.now() + 5000); } finally { running = false; }
+  };
+  const { inventory, contents } = fixture('7.1.1');
+  Object.assign(client, remoteReader(files, []), {
+    projectMarker: async () => null,
+    _driftState: async () => ({ state: structuredClone(page.state) }),
+    _ensureCode: async () => { page.onSaveAttempt.shift()?.(); return { busy: page.busy, offline: false, readOnly: false }; },
+    projectStatus: async () => contentStatus(page.state, page.saved, files, page.vfs),
+    files: async () => [...files.keys()].map(path => ({ kind: 'file', path })),
+    inventoryVendor: async () => ({ inventory, contents, state: structuredClone(page.state) }),
+    writeDurableBatch(items, options) { return batchThrough(this, items, options); },
+    writeDurable: async (path, content) => {
+      files.set(path, Buffer.from(content));
+      page.vfs.set(path, Buffer.from(content));
+      page.state.pendingPaths = [...new Set([...page.state.pendingPaths, path])].sort();
+      page.state.pendingCount = page.state.pendingPaths.length;
+      return { changed: true };
+    },
+    verifyFiles: async entries => ({ verification: 'remote-content-matched', files: entries }),
+    _durable: async action => {
+      if (action.type === 'read') {
+        const bytes = page.vfs.get(action.path);
+        return { exists: !!bytes, content: bytes ? bytes.toString() : null };
+      }
+      assert.equal(action.type, 'save');
+      if (action.expectedGitSha !== page.state.savedVersion ||
+          JSON.stringify([...action.expectedPaths].sort()) !== JSON.stringify(page.state.pendingPaths)) {
+        return { refused: 'Make version or pending file set changed before createVersion.' };
+      }
+      page.created.push([...action.expectedPaths]);
+      for (const [path, bytes] of files) page.saved.set(path, bytes);
+      Object.assign(page.state, { savedVersion: 'b'.repeat(40), pendingPaths: [STALE], pendingCount: 1 });
+      return { id: 'version-20', versionNumber: 20, gitSha: 'b'.repeat(40) };
+    },
+  });
+  return { page, client };
+}
+// The release writes its files, then the editor is busy when it saves.
+async function interruptedRelease() {
+  const { page, client } = releasePage();
+  page.busy = true;
+  await assert.rejects(releaseAtomicaui(client, { requestedVersion: '7.1.1' }), /busy, offline or read-only/);
+  page.busy = false;
+  return { page, client };
+}
+
+test('an interrupted 7.1.1 release resumes through the real save with the listed saved path and settles', async () => {
+  const releasePaths = [...fixture('7.1.1').release.output.keys()].sort();
+  const { page, client } = await interruptedRelease();
+  assert.deepEqual([page.created, page.state.pendingPaths], [[], [...releasePaths, STALE].sort()]);
+  const result = await releaseAtomicaui(client, { requestedVersion: '7.1.1', resume: true });
+  assert.deepEqual(page.created, [[...releasePaths, STALE].sort()], 'one createVersion gets the release files and the listed saved path');
+  assert.deepEqual([result.savedVersion, result.savedGitSha, result.releasePaths], [20, 'b'.repeat(40), releasePaths.length]);
+  for (const path of releasePaths) assert.ok(page.saved.get(path).equals(page.files.get(path)), path);
+  assert.deepEqual(page.state.pendingPaths, [STALE]);
+});
+
+test('an interrupted 7.1.1 release refuses before createVersion when the listed path is edited before the save', async () => {
+  const edit = Buffer.from('designer edit');
+  const editWorking = page => () => { page.files.set(STALE, edit); page.vfs.set(STALE, edit); };
+  const editVfs = page => () => page.vfs.set(STALE, edit);
+  for (const [steps, message] of [
+    [page => [editWorking(page)], /unrelated or missing pending changes/],
+    [page => [editVfs(page)], /unrelated or missing pending changes/],
+    [page => [() => {}, editVfs(page)], /client VFS does not hold the saved content; version refused/],
+  ]) {
+    const { page, client } = await interruptedRelease();
+    page.onSaveAttempt = steps(page);
+    await assert.rejects(releaseAtomicaui(client, { requestedVersion: '7.1.1', resume: true }), message);
+    assert.deepEqual([page.created, page.state.savedVersion], [[], 'a'.repeat(40)]);
+    assert.equal(page.saved.has(`public/atomicaui/7.1.1/manifest.json`), false);
+  }
 });
 
 // Release pre-write reads go through readRemoteFiles; read() would list the
@@ -745,6 +835,57 @@ test('a solo add past a listed path proven saved writes and saves only its own f
   await installSoloRelease(make.client, soloPayload(), { mode: 'add' });
   assert.equal(make.writes.includes(STALE), false);
   assert.deepEqual(make.saves, [[...new Set(make.writes)].sort()]);
+});
+
+test('a solo upgrade that rewrites package.json and the lockfile proves a listed vendor file on its own', async () => {
+  const older = soloPayload('7.0.0', { 'src/index.ts': 'one\n', 'src/keep.ts': 'keep\n' });
+  const newer = soloPayload('7.0.1', { 'src/index.ts': 'two\n', 'src/keep.ts': 'keep\n' });
+  const installed = soloMake(plainApp());
+  await installSoloRelease(installed.client, older, { mode: 'add' });
+  const lock = 'pnpm-lock.yaml', keep = 'src/vendor/atomic-aui/src/keep.ts';
+  const index = 'src/vendor/atomic-aui/src/index.ts', vendorPath = 'src/vendor/atomic-aui/VENDOR.json';
+  // Saved: the older release with sass dropped from package.json, so the
+  // upgrade writes package.json again. Make's install rewrites the lockfile
+  // after each package.json write and never lists it; createVersion keeps the
+  // old one, so the working lockfile already differs.
+  const savedFiles = new Map([...installed.files, ['package.json', plainApp().get('package.json')], [lock, Buffer.from('lockfile 1\n')]]);
+  const working = () => new Map([...savedFiles, [lock, Buffer.from('lockfile 2\n')]]);
+  // Make keeps listing keep.ts, which the add saved.
+  const kit = (files, pendingPaths = [], vfs = files) => {
+    const saved = new Map(savedFiles);
+    const make = soloMake(files, [...pendingPaths, keep], saved);
+    const write = make.client.writeDurable;
+    make.client.writeDurable = async (path, content, options) => {
+      const result = await write(path, content, options);
+      if (path === 'package.json') files.set(lock, Buffer.from('lockfile 3\n'));
+      return result;
+    };
+    make.client.projectStatus = async () => contentStatus(make.state, saved, files, vfs);
+    make.client.saveVersion = async (_title, paths) => {
+      make.saves.push(paths);
+      for (const [path, bytes] of files) if (path !== lock) saved.set(path, bytes);
+      make.state.pendingPaths = [keep]; make.state.pendingCount = 1;
+      return { versionNumber: 9, gitSha: 'b'.repeat(40) };
+    };
+    return make;
+  };
+  const upgrade = kit(working());
+  assert.equal((await installSoloRelease(upgrade.client, newer, { mode: 'upgrade' })).savedVersion, 9);
+  assert.deepEqual(upgrade.saves, [[index, 'package.json', vendorPath].sort()]);
+  assert.equal(upgrade.files.get(lock).toString(), 'lockfile 3\n');
+  const edit = Buffer.from('keep, edited\n');
+  for (const edited of [kit(working(), [], new Map([...working(), [keep, edit]])), kit(new Map([...working(), [keep, edit]]))]) {
+    await assert.rejects(installSoloRelease(edited.client, newer, { mode: 'upgrade' }), /clean saved git-mode/);
+    assert.deepEqual([edited.writes, edited.saves], [[], []]);
+  }
+  const interrupted = working();
+  for (const path of [index, 'package.json']) interrupted.set(path, upgrade.files.get(path));
+  interrupted.set(lock, Buffer.from('lockfile 3\n'));
+  const resumed = kit(interrupted, [index, 'package.json']);
+  assert.equal((await installSoloRelease(resumed.client, newer, { mode: 'upgrade', resume: true })).savedVersion, 9);
+  assert.deepEqual(resumed.writes, [vendorPath], 'the interrupted writes are not repeated');
+  assert.deepEqual(resumed.saves, [[index, 'package.json', vendorPath].sort()], 'keep.ts is not counted as the resume\'s own write');
+  for (const [path, value] of upgrade.files) assert.ok(resumed.files.get(path).equals(value), path);
 });
 
 test('interrupted solo add resumes after wiring or VENDOR.json was written, and refuses foreign pending content', async () => {

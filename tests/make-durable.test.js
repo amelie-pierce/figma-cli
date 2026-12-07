@@ -19,13 +19,13 @@ const state = (paths = []) => ({ mode: 'git', hasBaseline: true, savedVersion: b
 
 const stalePath = 'guidelines/components/contained-image.md';
 const releasePath = 'public/atomicaui/7.1.1/manifest.json';
-function pendingFixture({ changed = false, missing = false, extra = false, checkpoint = false, vfs = 'saved',
+function pendingFixture({ changed = false, missing = false, extra = null, checkpoint = false, vfs = 'saved',
   pending = [stalePath], written = [] } = {}) {
   const blob = gitBlobSha(Buffer.from('saved'));
   const saved = new Map([[stalePath, { blob, mode: '100644' }]]);
   const working = new Map([[stalePath, { blob: changed ? gitBlobSha(Buffer.from('edit')) : blob, mode: '100644' }]]);
   if (missing) saved.delete(stalePath);
-  if (extra) working.set('src/foreign.ts', { blob: gitBlobSha(Buffer.from('foreign')), mode: '100644' });
+  if (extra) working.set(extra, { blob: gitBlobSha(Buffer.from('rewritten')), mode: '100644' });
   for (const path of written) working.set(path, { blob: gitBlobSha(Buffer.from(`release ${path}`)), mode: '100644' });
   return { persistence: { ...state(pending), savedVersion: next }, makeFlat: saved, workingFlat: working,
     makeTree: treeOf(saved), workingTree: treeOf(working), treeSource: 'saved-version', savedMissing: false,
@@ -34,18 +34,19 @@ function pendingFixture({ changed = false, missing = false, extra = false, check
       checkpoint: { sourceCommit: base, activeRef: 'refs/heads/main' } } : {}) };
 }
 
-test('a saved pending path is stale only with complete, equal saved, working and client VFS content', () => {
+test('a saved pending path is stale only with its own equal saved, working and client VFS content', () => {
   for (const checkpoint of [false, true]) {
     const equal = classifyPending(pendingFixture({ checkpoint }));
     assert.equal(equal.verified, true);
     assert.deepEqual(equal.stalePaths, [stalePath]);
     assert.deepEqual(equal.pendingPaths, []);
   }
-  for (const variation of [{ changed: true }, { missing: true }, { extra: true }]) {
+  for (const variation of [{ changed: true }, { missing: true }]) {
     const pending = classifyPending(pendingFixture(variation));
-    assert.deepEqual(pending.pendingPaths, [stalePath]);
-    assert.equal(pending.verified, false);
+    assert.deepEqual([pending.pendingPaths, pending.stalePaths], [[stalePath], []]);
   }
+  assert.deepEqual(classifyPending(pendingFixture({ extra: 'pnpm-lock.yaml' })),
+    { pendingPaths: [], stalePaths: [stalePath], verified: true }, 'an unlisted lockfile Make rewrote neither proves nor blocks it');
   for (const vfs of ['edit', null]) {
     const unsavedInEditor = classifyPending(pendingFixture({ vfs }));
     assert.deepEqual(unsavedInEditor.pendingPaths, [stalePath], 'a client VFS edit the sandbox has not caught up with stays pending');
@@ -64,15 +65,14 @@ test('a saved pending path is stale only with complete, equal saved, working and
   assert.deepEqual(classifyPending(modeChanged).pendingPaths, [stalePath]);
 });
 
-test('with unsaved expected writes, a stale path is proven by its own saved and working content', () => {
-  const written = classifyPending(pendingFixture({ pending: [stalePath, releasePath], written: [releasePath] }), [releasePath]);
+test('beside unsaved writes, a stale path is proven by its own saved, working and client VFS content', () => {
+  const listed = { pending: [stalePath, releasePath], written: [releasePath] };
+  const written = classifyPending(pendingFixture(listed));
   assert.deepEqual(written, { pendingPaths: [releasePath], stalePaths: [stalePath], verified: true });
-  assert.equal(classifyPending(pendingFixture({ pending: [stalePath, releasePath], written: [releasePath] })).verified, false,
-    'the same writes are a working difference when nothing expects them');
-  const foreign = classifyPending(pendingFixture({ pending: [stalePath, releasePath], written: [releasePath], extra: true }), [releasePath]);
-  assert.equal(foreign.verified, false, 'an unlisted working difference outside the expected set is never verified');
-  const edited = classifyPending(pendingFixture({ pending: [stalePath, releasePath], written: [releasePath], changed: true }), [releasePath]);
-  assert.equal(edited.verified, false);
+  assert.deepEqual(classifyPending(pendingFixture({ ...listed, extra: 'pnpm-lock.yaml' })), written);
+  assert.deepEqual(classifyPending(pendingFixture({ ...listed, changed: true })),
+    { pendingPaths: [stalePath, releasePath], stalePaths: [], verified: true });
+  assert.deepEqual(classifyPending(pendingFixture({ ...listed, vfs: 'edit', extra: 'pnpm-lock.yaml' })).pendingPaths, [stalePath, releasePath]);
 });
 
 // A write or delete must never click a file in Make's editor: the client's
@@ -274,12 +274,15 @@ test('save reports a created version whose kept pending file differs from the sa
 });
 
 // A release writes new files while Make still lists a path it already saved.
-function staleSave({ workingP = 'saved', vfsP = 'saved', liveP = vfsP } = {}) {
+function staleSave({ workingP = 'saved', vfsP = 'saved', liveP = vfsP, lockfile = false } = {}) {
   const pending = [stalePath, releasePath];
-  const before = { ...pendingFixture({ pending, written: [releasePath], changed: workingP !== 'saved', vfs: vfsP }),
+  const extra = lockfile ? 'pnpm-lock.yaml' : null;
+  const before = { ...pendingFixture({ pending, written: [releasePath], changed: workingP !== 'saved', vfs: vfsP, extra }),
     persistence: state(pending) };
-  const after = pendingFixture({ written: [releasePath] });
+  const after = pendingFixture({ written: [releasePath], extra });
   after.makeFlat = new Map(after.workingFlat);
+  // createVersion keeps the lockfile Make's install replaced.
+  if (extra) after.makeFlat.set(extra, { blob: gitBlobSha(Buffer.from('lockfile before install')), mode: '100644' });
   after.makeTree = treeOf(after.makeFlat);
   let saved = false;
   const { client } = fakeClient({ paths: pending, status: () => (saved ? after : before),
@@ -309,8 +312,17 @@ test('a release save sends Make its exact pending list when a listed path is re-
   assert.ok(actions.findIndex(action => action.type === 'read') < actions.findIndex(action => action.type === 'save'));
 });
 
+test('a release save beside a lockfile Make reinstalled proves the listed path on its own, before and after createVersion', async () => {
+  const { client, actions } = staleSave({ lockfile: true });
+  const result = await client.saveVersion('AtomicAUI 7.1.1 library release', [releasePath]);
+  assert.deepEqual(actions.find(action => action.type === 'save').expectedPaths, [stalePath, releasePath]);
+  assert.deepEqual(result.changedFiles, [stalePath, releasePath]);
+  assert.equal(result.gitSha, next);
+});
+
 test('a listed path edited before the save refuses before createVersion', async () => {
-  for (const edit of [{ workingP: 'edit' }, { vfsP: 'edit' }, { liveP: 'edit' }]) {
+  for (const edit of [{ workingP: 'edit' }, { vfsP: 'edit' }, { liveP: 'edit' }, { workingP: 'edit', lockfile: true },
+    { liveP: 'edit', lockfile: true }]) {
     const { client, actions } = staleSave(edit);
     await assert.rejects(client.saveVersion('AtomicAUI 7.1.1 library release', [releasePath]),
       edit.liveP ? /client VFS does not hold the saved content; version refused/ : /unrelated or missing pending changes/);
@@ -1622,6 +1634,45 @@ test('project status compares a saved checkpoint blob with the working file', as
   assert.equal(status.makeFlat.get('src/new.ts').blob, status.workingFlat.get('src/new.ts').blob);
   assert.equal(status.workingSha256.get('src/new.ts'), hash(bytes));
   assert.equal(savedBaseline(status).ok, true);
+});
+
+test('project status reads the client VFS blob of each listed path whose saved and working blobs match', async () => {
+  // Git's blob ID: SHA-1 of "blob <length>\0" and the bytes.
+  const blob = text => createHash('sha1').update(`blob ${Buffer.byteLength(text)}\0`).update(text).digest('hex');
+  const listed = state(['src/a.ts', 'src/b.ts', 'src/c.ts']);
+  const saved = flat({ 'src/a.ts': blob('a\n'), 'src/b.ts': blob('b\n'), 'src/c.ts': blob('c\n') });
+  // The sandbox head is a checkpoint source commit whose blobs differ from the saved version.
+  const headTree = flat({ 'src/a.ts': blob('older a\n'), 'src/b.ts': blob('b\n'), 'src/c.ts': blob('c edit\n') });
+  const working = new Map([['src/a.ts', { blob: blob('a\n') }], ['src/b.ts', { blob: blob('b\n') }], ['src/c.ts', { blob: blob('c edit\n') }]]);
+  const vfs = { 'src/a.ts': 'a\n', 'src/b.ts': 'b typed in the editor\n', 'src/c.ts': 'c edit\n' };
+  const run = async ({ moveOnRead = false } = {}) => {
+    const client = new MakeClient({ transport: { close() {} }, timeoutMs: 5000 });
+    client.fileKey = 'ScratchKey';
+    client._operation = fn => fn(Date.now() + 5000);
+    let moved = false;
+    const reads = [];
+    client._driftState = async () => ({ state: moved ? { ...listed, savedVersion: next } : listed });
+    client._evaluate = async () => ({ generationInProgress: false });
+    client._fileBridge = async () => ({ dispose: async () => {} });
+    client._sandboxGit = () => ({ head: async () => head, headRef: async () => 'ref: refs/heads/main',
+      checkpoint: async () => ({ activeRef: 'refs/heads/main', sourceCommit: head }),
+      commitTree: async rev => rev === base ? 'saved' : 'head',
+      flatten: async tree => tree === 'saved' ? saved : headTree, readFile: async () => null });
+    client.inventoryProject = async () => ({ state: listed, inventory: working, contents: new Map(), excluded: [], batches: 1 });
+    client._bridgeRead = async () => { throw new Error('pending content comes from the client VFS, not the sandbox'); };
+    client._durable = async action => {
+      assert.equal(action.type, 'read');
+      reads.push(action.path);
+      moved = moveOnRead;
+      return { exists: true, content: vfs[action.path] };
+    };
+    return { status: await client.projectStatus({ pendingContent: true }), reads };
+  };
+  const { status, reads } = await run();
+  assert.deepEqual(reads, ['src/a.ts', 'src/b.ts'], 'a path whose working blob differs from the saved one is never read');
+  assert.deepEqual(status.pendingVfsBlobs, new Map([['src/a.ts', blob('a\n')], ['src/b.ts', blob('b typed in the editor\n')]]));
+  assert.deepEqual(classifyPending(status), { pendingPaths: ['src/b.ts', 'src/c.ts'], stalePaths: ['src/a.ts'], verified: true });
+  await assert.rejects(run({ moveOnRead: true }), /Make state changed while reading pending content/);
 });
 
 test('saved inventory keeps protected blob IDs without reading their contents', async () => {

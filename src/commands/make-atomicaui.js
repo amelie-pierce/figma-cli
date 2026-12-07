@@ -28,7 +28,7 @@ export async function requireClean(client, state, allowedPending = null) {
       new Set(state.pendingPaths).size !== state.pendingPaths.length) {
     throw new Error('AtomicAUI operation requires a clean saved git-mode Make version.');
   }
-  const pending = await contentPending(client, state, allowedPending);
+  const pending = await contentPending(client, state);
   if (pending.pendingPaths.some(path => !allowedPending?.has(path))) {
     throw new Error('AtomicAUI operation requires a clean saved git-mode Make version.');
   }

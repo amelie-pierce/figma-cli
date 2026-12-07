@@ -241,16 +241,17 @@ save and read back unchanged after it, and the result lists them under
 unexpected pending path is refused unless it is stale.
 
 **Stale pending paths.** Make can keep listing a path after identical content
-was saved. A listed path is stale only when a stable saved-version inventory
-shows no saved/working difference outside the expected paths, and that path's
-saved and working blob and mode are equal and its client VFS holds the saved
-blob. A stale path does not count as pending in `make status`, `make drift`,
-`make sync`, `make export-delta`, the AtomicAUI clean checks or the save
-read-back. `save-version` re-reads stale paths from the client VFS just before
-`createVersion` and passes Make's whole pending list to it, so the result's
-`changedFiles` may name a stale path. An edited listed path, an unverified
-inventory or an unlisted working difference still refuses before
-`createVersion`.
+was saved. Each listed path is proven on its own from a stable saved-version
+inventory: it is stale only when its saved and working blob and mode are equal
+and its client VFS holds the saved blob. Differences at paths Make does not
+list (a lockfile Make's install rewrote, Make-managed `.figma/make/` config,
+paths the inventory never reads) neither prove nor block that, and stay with
+the checks that already govern them. A stale path does not count as pending in
+`make status`, `make drift`, `make sync`, `make export-delta`, the AtomicAUI
+clean checks or the save read-back. `save-version` re-reads stale paths from
+the client VFS just before `createVersion` and passes Make's whole pending list
+to it, so the result's `changedFiles` may name a stale path. An edited or
+unproven listed path still refuses before `createVersion`.
 
 **First version.** A git-mode file that has never been saved (`make status`
 reports `hasBaseline: false`) has nothing to diff against. Make lists no pending

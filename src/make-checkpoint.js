@@ -1,12 +1,12 @@
 // The one saved-baseline decision for deploy readiness, save settlement and
 // verification. Make may list checkpoint additions forever after a restart.
-// This is a read-only interpretation of Make's tracker. A stable, complete
-// saved-version inventory must show every path whose saved and working entries
-// differ among `expectedPaths`; otherwise nothing is verified. A listed path,
-// expected or not, is stale only when its saved and working blob and mode are
-// equal and the client VFS (`pendingVfsBlobs`, read by projectStatus with
-// pendingContent) holds the saved blob.
-export function classifyPending(status, expectedPaths = []) {
+// This is a read-only interpretation of Make's tracker. Each listed path is
+// proven on its own from a stable saved-version inventory: it is stale only
+// when its saved and working blob and mode are equal and the client VFS
+// (`pendingVfsBlobs`, read by projectStatus with pendingContent) holds the
+// saved blob. Differences at paths Make does not list stay with the gates
+// that already govern them.
+export function classifyPending(status) {
   const state = status?.persistence;
   const raw = state?.pendingPaths;
   const valid = state?.mode === 'git' && state.hasBaseline && /^[a-f0-9]{40}$/.test(state.savedVersion || '') &&
@@ -16,25 +16,22 @@ export function classifyPending(status, expectedPaths = []) {
   if (!valid || status.treeSource !== 'saved-version' || status.savedMissing ||
       !(status.makeFlat instanceof Map) || !(status.workingFlat instanceof Map)) return unknown;
   const saved = status.makeFlat, working = status.workingFlat;
-  const expected = new Set(expectedPaths);
-  const same = path => saved.has(path) && working.has(path) &&
-    saved.get(path).blob === working.get(path).blob && saved.get(path).mode === working.get(path).mode;
-  if ([...new Set([...saved.keys(), ...working.keys()])].some(path => !expected.has(path) && !same(path))) return unknown;
-  const stalePaths = raw.filter(path => same(path) &&
+  const stalePaths = raw.filter(path => saved.has(path) && working.has(path) &&
+    saved.get(path).blob === working.get(path).blob && saved.get(path).mode === working.get(path).mode &&
     status.pendingVfsBlobs instanceof Map && status.pendingVfsBlobs.get(path) === saved.get(path).blob);
   return { pendingPaths: raw.filter(path => !stalePaths.includes(path)), stalePaths, verified: true };
 }
 
 // The listed paths a clean check must still count as unsaved, and those proven
 // stale by a status read under the same tracker state.
-export async function contentPending(client, state, allowedPending = null) {
+export async function contentPending(client, state) {
   const listed = state?.pendingPaths;
   if (!Array.isArray(listed) || !listed.length || state.mode !== 'git' || !state.hasBaseline || state.isLoading || state.error) {
     return { pendingPaths: listed ?? null, stalePaths: [] };
   }
   const status = await client.projectStatus({ pendingContent: true });
   if (JSON.stringify(status.persistence) !== JSON.stringify(state)) return { pendingPaths: listed, stalePaths: [] };
-  const { pendingPaths, stalePaths } = classifyPending(status, [...(allowedPending ?? [])]);
+  const { pendingPaths, stalePaths } = classifyPending(status);
   return { pendingPaths, stalePaths };
 }
 
