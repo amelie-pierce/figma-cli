@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os';
 import { applySync, exportDelta, parsePackage, parseRequest, planSync, syncReceipt, validatePlanDigest, writeApplyOutputs } from '../src/make-sync.js';
 import { compareVendor, digest, vendorManifest, verifyGeneratedManifest } from '../src/make-drift.js';
 import { MakeClient } from '../src/make-client.js';
+import { contentPending } from '../src/make-checkpoint.js';
+import { gitBlobSha } from '../src/git-tree.js';
 
 const root = 'src/vendor/atomic-aui';
 const path = `${root}/lib/Button.tsx`;
@@ -282,6 +284,49 @@ test('snapshot mode and pending edits refuse planning', () => {
     assert.throws(() => planSync({ ...f.args, state: { ...state, mode: 'snapshot' } }), /Snapshot-mode/);
     assert.throws(() => planSync({ ...f.args, state: { ...state, pendingCount: 1, pendingPaths: [path] } }), /Unsaved/);
   } finally { f.dispose(); }
+});
+
+const listedPath = 'src/App.tsx';
+const listed = { ...state, pendingCount: 1, pendingPaths: [listedPath] };
+const savedBlob = gitBlobSha(text('export default 1;\n'));
+const editedBlob = gitBlobSha(text('export default 2;\n'));
+const reader = ({ working = savedBlob, vfs = savedBlob } = {}) => ({
+  projectStatus: async options => {
+    assert.deepEqual(options, { pendingContent: true });
+    return { persistence: listed, treeSource: 'saved-version', savedMissing: false,
+      makeFlat: new Map([[listedPath, { blob: savedBlob, mode: '100644' }]]),
+      workingFlat: new Map([[listedPath, { blob: working, mode: '100644' }]]),
+      pendingVfsBlobs: new Map([[listedPath, vfs]]) };
+  },
+});
+
+test('sync and export accept a listed path whose saved, working and client VFS content match', async () => {
+  const { pendingPaths, stalePaths } = await contentPending(reader(), listed);
+  assert.deepEqual({ pendingPaths, stalePaths }, { pendingPaths: [], stalePaths: [listedPath] });
+  const f = fixture();
+  const g = fixture({ make: 'changed', workspace: 'base' });
+  try {
+    const { plan } = planSync({ ...f.args, state: listed, pendingPaths });
+    assert.equal(plan.actions[0].after.sha256, digest('next'));
+    const delta = exportDelta({ ...g.args, state: listed, pendingPaths, who: 'Engineer' });
+    assert.deepEqual(delta.files.map(file => [file.path, file.status]), [[path, 'changed']]);
+  } finally { f.dispose(); g.dispose(); }
+});
+
+test('sync and export still refuse an edited listed path or the raw tracker alone', async () => {
+  const f = fixture();
+  const g = fixture({ make: 'changed', workspace: 'base' });
+  try {
+    for (const make of [reader({ working: editedBlob }), reader({ vfs: editedBlob })]) {
+      const { pendingPaths } = await contentPending(make, listed);
+      assert.deepEqual(pendingPaths, [listedPath]);
+      assert.throws(() => planSync({ ...f.args, state: listed, pendingPaths }), /Unsaved Make changes refuse sync/);
+      assert.throws(() => exportDelta({ ...g.args, state: listed, pendingPaths, who: 'Engineer' }), /Unsaved Make changes refuse export/);
+    }
+    assert.throws(() => planSync({ ...f.args, state: listed }), /Unsaved/);
+    assert.throws(() => exportDelta({ ...g.args, state: listed, who: 'Engineer' }), /Unsaved/);
+    assert.throws(() => planSync({ ...f.args, state: { ...listed, pendingCount: 2 }, pendingPaths: [] }), /Unsaved/);
+  } finally { f.dispose(); g.dispose(); }
 });
 
 test('VENDOR metadata survives scoped updates and identical plans preserve baseline bytes', () => {

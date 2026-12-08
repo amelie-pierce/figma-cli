@@ -228,14 +228,30 @@ confirmed mutation; inspect the current file and pending state before retrying
 so the mutation is not replayed. The save records the version ID, number, full
 git SHA, previous SHA, and changed-file set; `--receipt-out` writes these to a
 new private JSON file.
-The CLI then checks that Make reports the new baseline and no pending changes.
+The CLI then checks that Make reports the new baseline with no pending change
+other than a stale path (below). A path this save sent that Make still lists
+unchanged for 2 seconds must pass that stale check; otherwise the clean
+baseline is not observed.
 At least one expected path is required, so a clean file never gets an empty version.
 Make hides root `AGENTS.md` and `CLAUDE.md` from its pending list although
 `createVersion` commits them. These two allowlisted paths may be expected
 without being listed: their client VFS and sandbox bytes must agree before the
 save and read back unchanged after it, and the result lists them under
 `unlistedFiles` with SHA-256. Any other expected path must be pending, and an
-unexpected pending path is still refused.
+unexpected pending path is refused unless it is stale.
+
+**Stale pending paths.** Make can keep listing a path after identical content
+was saved. Each listed path is proven on its own from a stable saved-version
+inventory: it is stale only when its saved and working blob and mode are equal
+and its client VFS holds the saved blob. Differences at paths Make does not
+list (a lockfile Make's install rewrote, Make-managed `.figma/make/` config,
+paths the inventory never reads) neither prove nor block that, and stay with
+the checks that already govern them. A stale path does not count as pending in
+`make status`, `make drift`, `make sync`, `make export-delta`, the AtomicAUI
+clean checks or the save read-back. `save-version` re-reads stale paths from
+the client VFS just before `createVersion` and passes Make's whole pending list
+to it, so the result's `changedFiles` may name a stale path. An edited or
+unproven listed path still refuses before `createVersion`.
 
 **First version.** A git-mode file that has never been saved (`make status`
 reports `hasBaseline: false`) has nothing to diff against. Make lists no pending
@@ -272,8 +288,10 @@ is read-only. It recursively lists the root through Make's filesystem bridge wit
 hidden entries included, reads every file as raw bytes, and reports per-file byte
 counts and SHA-256. Manifest paths are relative to the root; `VENDOR.json` itself
 must match the supplied manifest. It reports matched, mismatched, missing and extra
-files, Make's saving mode, saved git SHA and pending-change count. Exit status is
-zero only when all files match and Make reports a clean saved git version. Snapshot
+files, Make's saving mode, saved git SHA, and the pending count after the
+stale-path rule with Make's raw count beside it (`pendingPaths` and
+`stalePendingPaths` in JSON). Exit status is zero only when all files match and
+Make reports a saved git version with no pending path except stale ones. Snapshot
 mode and missing, conflicting or changing persistence state fail closed. Make's
 saving state is read from direct Make provider props in its React tree, so
 large unrelated graphs do not hide the saving mode. `scanTruncation` is always
@@ -297,6 +315,10 @@ GitHub. It reports:
 
 - **Make:** saving mode, saved version, pending count and paths, the git **tree
   SHA** of the saved version, and the tree SHA of the working copy.
+  - `pendingCount`/`pendingPaths` leave out stale paths (see `make save-version`),
+    which are listed in `stalePendingPaths`. Make's own list is
+    `rawPendingCount`/`rawPendingPaths`. `pendingContentVerified: false` means
+    the content check could not run, so the raw list counts.
   - The saved tree is read from the version's own commit in the sandbox's
     `.git` objects (loose or packed), so file modes are exact. Make commits
     template files as `100755` and later edits as `100644`.
@@ -1031,7 +1053,7 @@ pinned only as a peer is still added to `dependencies`, at the higher range. The
 layout (7.0.0), only in that exact manifest shape; those carry no
 dependencies. After an interrupted, unsaved release, use
 `--version X.Y.Z --resume`; it checks every pending path and byte before
-continuing. `make atomicaui verify-release --file KEY --version X.Y.Z`
+continuing, and refuses a release folder that is saved but still listed. `make atomicaui verify-release --file KEY --version X.Y.Z`
 reads the saved release without writing and checks it against its own
 manifest, sidecar hash, parts, archive and exact path set, so older releases
 stay verifiable after newer ones. `latest.json` is checked only when it points
@@ -1060,7 +1082,8 @@ same `--version`/`--to` and `--resume`, also after `VENDOR.json`, breaking
 fixes or wiring were written (`VENDOR.json` is written last). Every pending
 vendor file must equal the release, every pending app file must equal the
 fixes and wiring applied to its saved-version text, and unrelated pending paths are refused before
-writing or saving. The team pull request body lists the files actually
+writing or saving. A stale pending path is neither refused nor counted as
+the resume's own write. The team pull request body lists the files actually
 changed and the breaking notes.
 
 `public/atomicaui/**` is kit-only release data outside `src/vendor/atomic-aui/`,
@@ -1114,7 +1137,8 @@ Errors print `{error, code}` on stderr and exit 1; outputs are never overwritten
 
 ### Make delta and sync
 
-`make export-delta` requires a clean saved git-mode Make file, a trusted
+`make export-delta` requires a clean saved git-mode Make file (stale pending
+paths aside, as in `make sync` and `make drift`), a trusted
 VENDOR.json baseline, an engineer identity and a new output path. It emits
 `{schema,who,make,baselineManifestSha256,conflicts,files}`. Each file has a full Make
 vendor path (`src/vendor/atomic-aui/<path>`), status (`added`, `changed`,

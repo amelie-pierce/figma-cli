@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { gitTreeSha, isIgnored, parseIgnore } from './git-tree.js';
+import { classifyPending } from './make-checkpoint.js';
 
 // Project-level Make state: the team-mode marker, solo/team mode, the write
 // gate and the read-only `make status` comparison with a GitHub repo.
@@ -291,11 +292,14 @@ export function buildStatus({ fileKey, make, marker, repo, linked, github, githu
   const workingDiffers = treeOf(make.workingFlat, makeLfs) !== treeOf(make.makeFlat, makeLfs);
   const attention = [];
   const state = make.persistence;
+  const pending = classifyPending(make);
+  const pendingPaths = pending.pendingPaths ?? state?.pendingPaths;
+  const pendingCount = pending.verified ? pendingPaths.length : state?.pendingCount;
   if (!state) attention.push('Make saving mode or pending state is unavailable');
   else {
     if (state.mode !== 'git') attention.push('Make is in snapshot mode; tree comparison needs git mode');
     if (!state.hasBaseline) attention.push('Make has no saved version (baseline); make save-version --first-version can create one');
-    if (state.pendingCount) attention.push(`Make has ${state.pendingCount} pending change(s)`);
+    if (pendingCount) attention.push(`Make has ${pendingCount} pending change(s)`);
     if (state.isLoading || state.error) attention.push('Make pending-state check is incomplete');
   }
   if (make.history?.generationInProgress) attention.push('A Make AI generation is running');
@@ -312,7 +316,9 @@ export function buildStatus({ fileKey, make, marker, repo, linked, github, githu
     fileKey,
     make: {
       mode: state?.mode ?? null, hasBaseline: state?.hasBaseline ?? null, savedVersion: state?.savedVersion ?? null,
-      pendingCount: state?.pendingCount ?? null, pendingPaths: state?.pendingPaths ?? null,
+      pendingCount: pendingCount ?? null, pendingPaths: pendingPaths ?? null,
+      rawPendingCount: state?.pendingCount ?? null, rawPendingPaths: state?.pendingPaths ?? null,
+      stalePendingPaths: pending.stalePaths, pendingContentVerified: pending.verified,
       head: make.head, tree: make.makeTree, treeSource: make.treeSource, workingTree: make.workingTree,
       files: make.fileCount, excluded: make.excluded, excludeSource: make.excludeSource, lfsPaths: make.lfsPaths,
       latestAiVersion: make.history?.latest ?? null, aiTurns: make.history?.aiTurns ?? null, baselineFromAiTurn: aiBaseline,

@@ -8,6 +8,7 @@ import { sizeWarnings } from '../make-size.js';
 import { decodeMakeSource } from '../make-source.js';
 import { requireSessionOnly } from '../make-session.js';
 import { driftExitCode, digest } from '../make-drift.js';
+import { contentPending } from '../make-checkpoint.js';
 import { buildStatus, checkWriteMode, linkedRepo, MODE_CODES, parseMarker, readGithub, recordLinkedRepo, refuseMarkerPaths,
   repoName, statusExitCode } from '../make-project.js';
 import { CONFIRM_FLAG, runModeChange } from '../make-mode.js';
@@ -203,7 +204,7 @@ target(make.command('drift').description('Read-only vendor inventory, manifest c
     });
     if (options.json) report(result);
     else {
-      console.log(`Make ${result.fileKey}: ${result.persistence?.mode || 'unknown'} mode, saved ${result.persistence?.savedVersion || 'unverified'}, pending ${result.persistence?.pendingCount ?? 'unknown'}`);
+      console.log(`Make ${result.fileKey}: ${result.persistence?.mode || 'unknown'} mode, saved ${result.persistence?.savedVersion || 'unverified'}, pending ${result.pendingPaths?.length ?? 'unknown'} (raw ${result.persistence?.pendingCount ?? 'unknown'})`);
       console.log('Persistence scan: direct Make provider props, bounded at 100000 React fibers');
       console.log(`Vendor ${result.root}: ${Object.entries(result.counts).map(([status, count]) => `${status}=${count}`).join(' ')}`);
       console.log(`VENDOR.json: ${result.manifest.inMake?.sha256 || 'missing'} (${result.manifest.inMake?.bytes ?? 0} bytes)`);
@@ -223,7 +224,7 @@ target(make.command('status').description('Read-only project status: Make saved 
     '\nExit codes: 0 all read and nothing needs attention; 1 the status could not be read' +
     '\n(Make or GitHub error); 2 read completely, with attention items listed.')
   .action(options => withClient(options, async client => {
-    const make = await client.projectStatus();
+    const make = await client.projectStatus({ pendingContent: true });
     const marker = parseMarker(make.markerBytes, client.fileKey);
     let github;
     let githubError;
@@ -333,7 +334,8 @@ target(make.command('export-delta').description('Export a clean saved Make delta
     const out = resolve(options.out);
     if (existsSync(out)) throw new Error('Delta output already exists.');
     const scan = await client.inventoryVendor(VENDOR_ROOT, { includeBytes: true });
-    const delta = exportDelta({ ...scan, baselineBytes: sourceBytes(options.manifest), candidateDir: options.candidateDir,
+    const { pendingPaths } = await contentPending(client, scan.state);
+    const delta = exportDelta({ ...scan, pendingPaths, baselineBytes: sourceBytes(options.manifest), candidateDir: options.candidateDir,
       fileKey: client.fileKey, who: options.who, paths: options.path, dependencyPaths: options.dependency });
     writeFileSync(out, `${JSON.stringify(delta, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
     report({ outputPath: out, fileKey: client.fileKey, version: delta.make.savedVersionGitSha, conflicts: delta.conflicts,
@@ -364,9 +366,10 @@ modeGated(target(make.command('sync').description('Plan or apply an explicit pac
     const baselineBytes = sourceBytes(options.manifest);
     const generationManifestBytes = options.generationManifest ? sourceBytes(options.generationManifest) : null;
     const scan = await client.inventoryVendor(VENDOR_ROOT, { includeBytes: true });
+    const { pendingPaths } = await contentPending(client, scan.state);
     const { plan, vendorBytes } = planSync({ request, requestSha256: digest(requestBytes), packageData,
       baselineBytes, candidateDir: options.candidateDir, generationManifestBytes,
-      ...scan, fileKey: client.fileKey });
+      ...scan, pendingPaths, fileKey: client.fileKey });
     if (!options.apply) {
       writeFileSync(output, `${JSON.stringify(plan, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
       return report({ planPath: output, digest: plan.digest, fileKey: plan.fileKey, makeVersion: plan.makeVersion,

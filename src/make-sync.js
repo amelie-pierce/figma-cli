@@ -147,9 +147,9 @@ function reviewDiff(before, after) {
 }
 
 export function planSync({ request, requestSha256, packageData, baselineBytes, candidateDir, generationManifestBytes,
-  inventory, contents, state, fileKey }) {
+  inventory, contents, state, fileKey, pendingPaths = state?.pendingPaths }) {
   requireGitMode(state);
-  if (state.pendingCount !== 0 || state.pendingPaths.length) throw new Error('Unsaved Make changes refuse sync.');
+  if (state.pendingCount !== state.pendingPaths.length || pendingPaths?.length !== 0) throw new Error('Unsaved Make changes refuse sync.');
   const baseline = vendorManifest(baselineBytes, VENDOR_ROOT);
   if (request.workspaceCommit !== packageData.manifest.source.commit) throw new Error('Request workspace commit differs from package commit.');
   if (!same(inventory.get('VENDOR.json'), fileInfo(baselineBytes))) throw new Error('Make VENDOR.json differs from the trusted baseline.');
@@ -311,12 +311,13 @@ function readCandidate(candidateDir, path) {
   catch (error) { if (error.code === 'ENOENT') return null; throw error; }
 }
 
-export function exportDelta({ inventory, contents, baselineBytes, candidateDir, state, fileKey, who, paths, dependencyPaths = [] }) {
+export function exportDelta({ inventory, contents, baselineBytes, candidateDir, state, fileKey, who, paths, dependencyPaths = [],
+  pendingPaths = state?.pendingPaths }) {
   requireGitMode(state);
   if (!lstatSync(resolve(candidateDir), { throwIfNoEntry: false })?.isDirectory()) {
     throw new Error('Export --candidate-dir must be an existing directory.');
   }
-  if (state.pendingCount !== 0 || state.pendingPaths.length) throw new Error('Unsaved Make changes refuse export.');
+  if (state.pendingCount !== state.pendingPaths.length || pendingPaths?.length !== 0) throw new Error('Unsaved Make changes refuse export.');
   if (!who?.trim()) throw new Error('Export requires --who.');
   const baseline = vendorManifest(baselineBytes, VENDOR_ROOT);
   if (!same(inventory.get('VENDOR.json'), fileInfo(baselineBytes))) throw new Error('Make VENDOR.json differs from trusted baseline.');

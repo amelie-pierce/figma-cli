@@ -51,7 +51,7 @@ export function externalReceipt(bytes, { fileKey, manifestSha256 }) {
   return { fileKey, manifestSha256, savedVersionGitSha: value.savedVersionGitSha };
 }
 
-export function compareVendor(manifest, inventory, { manifestFile, stateBefore, stateAfter, receipt } = {}) {
+export function compareVendor(manifest, inventory, { manifestFile, stateBefore, stateAfter, receipt, pendingPaths = stateAfter?.pendingPaths } = {}) {
   const files = [];
   const counts = { matched: 0, mismatched: 0, missing: 0, extra: 0 };
   const paths = new Set([...manifest.files.keys(), ...inventory.keys()]);
@@ -77,7 +77,7 @@ export function compareVendor(manifest, inventory, { manifestFile, stateBefore, 
     if (!stateAfter.hasBaseline || !/^[a-f0-9]{40}$/.test(stateAfter.savedVersion || '')) {
       reasons.push('Saved Make version is unverified');
     }
-    if (stateAfter.pendingCount !== 0) reasons.push('Make has pending changes');
+    if (stateAfter.pendingCount !== stateAfter.pendingPaths?.length || pendingPaths?.length !== 0) reasons.push('Make has pending changes');
     if (stateAfter.mode !== 'git') reasons.push('Snapshot-mode persistence is unverified');
     if (receipt && receipt.savedVersionGitSha !== stateAfter.savedVersion) reasons.push('External receipt saved version differs');
   }
@@ -85,7 +85,7 @@ export function compareVendor(manifest, inventory, { manifestFile, stateBefore, 
     manifest: { sha256: manifest.sha256, bytes: manifest.bytes, inMake: manifestFile || null },
     receipt: receipt ? { matched: receipt.savedVersionGitSha === stateAfter?.savedVersion,
       savedVersionGitSha: receipt.savedVersionGitSha } : null,
-    persistence: stateAfter || null, counts, files };
+    persistence: stateAfter || null, pendingPaths: stateAfter ? pendingPaths ?? null : null, counts, files };
 }
 
 export function verifyGeneratedManifest(bytes, inventory) {

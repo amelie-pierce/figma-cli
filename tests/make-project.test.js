@@ -163,6 +163,23 @@ const merged = number => [{ merged_at: '2026-10-14T00:00:00Z', base: { ref: 'mai
 describe('make status', () => {
   const A = flat({ 'src/App.tsx': 'a', '.figma-cli/project.json': 'm' });
   const B = flat({ 'src/App.tsx': 'b', '.figma-cli/project.json': 'm' });
+
+  it('reports a saved-content pending entry as stale while preserving the raw tracker', () => {
+    const path = 'src/App.tsx';
+    const listed = (working, vfs) => ({ ...makeSide({ saved: A, working, state: { pendingCount: 1, pendingPaths: [path] } }),
+      pendingVfsBlobs: new Map([[path, vfs.get(path).blob]]) });
+    const result = buildStatus({ fileKey: KEY, make: listed(A, A), marker: parseMarker(null, KEY) });
+    assert.equal(result.make.pendingCount, 0);
+    assert.deepEqual(result.make.pendingPaths, []);
+    assert.equal(result.make.rawPendingCount, 1);
+    assert.deepEqual(result.make.stalePendingPaths, [path]);
+    assert.equal(result.attention.some(item => item.includes('pending change')), false);
+    const edited = buildStatus({ fileKey: KEY, make: listed(B, B), marker: parseMarker(null, KEY) });
+    assert.equal(edited.make.pendingCount, 1);
+    const editorOnly = buildStatus({ fileKey: KEY, make: listed(A, B), marker: parseMarker(null, KEY) });
+    assert.equal(editorOnly.make.pendingCount, 1, 'an edit only the client VFS holds yet is still pending');
+    assert.deepEqual(editorOnly.make.stalePendingPaths, []);
+  });
   const C = flat({ 'src/App.tsx': 'c', '.figma-cli/project.json': 'm' });
   const reviewed = [{ sha: sha('d'), author: { login: 'dev' } }];
 

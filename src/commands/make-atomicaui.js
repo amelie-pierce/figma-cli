@@ -8,6 +8,7 @@ import { currentBranch, fail, fetchMain, listChanges, ORIGIN_TRUNK, pr, remoteBr
 import { review } from '../make-team-review.js';
 import { listenNotice } from '../lavish-listen.js';
 import { digest, vendorManifest } from '../make-drift.js';
+import { contentPending } from '../make-checkpoint.js';
 import { ATOMICAUI_ROOT, ATOMICAUI_SITE, RELEASE_ROOT, buildRelease, changeReport, downloadRelease,
   compareVersions, installRelease, installedStatus, latestRelease, mergeDependencies, nextPatch, planBreakingFixes, vendorEdits, version } from '../make-atomicaui.js';
 
@@ -21,12 +22,17 @@ const PUBLISH = [
   'Update kit and Publish kit update the kit package; they do not rebuild the site.',
 ];
 
-function requireClean(state, allowedPending = null) {
+export async function requireClean(client, state, allowedPending = null) {
   if (!state || state.mode !== 'git' || !state.hasBaseline || !/^[a-f0-9]{40}$/.test(state.savedVersion || '') ||
       state.isLoading || state.error || !Array.isArray(state.pendingPaths) || state.pendingCount !== state.pendingPaths.length ||
-      (allowedPending ? state.pendingPaths.some(path => !allowedPending.has(path)) : state.pendingCount !== 0)) {
+      new Set(state.pendingPaths).size !== state.pendingPaths.length) {
     throw new Error('AtomicAUI operation requires a clean saved git-mode Make version.');
   }
+  const pending = await contentPending(client, state);
+  if (pending.pendingPaths.some(path => !allowedPending?.has(path))) {
+    throw new Error('AtomicAUI operation requires a clean saved git-mode Make version.');
+  }
+  return pending.stalePaths;
 }
 async function withMake(file, fn) {
   const client = new MakeClient({ timeoutMs: 120000 });
@@ -39,9 +45,9 @@ export async function releaseAtomicaui(client, { requestedVersion, breakingChang
   await checkWriteMode(client, {});
   if (resume && !requestedVersion) throw new Error('Resuming an AtomicAUI release requires --version.');
   const resumePrefix = resume ? `${RELEASE_ROOT}/${version(requestedVersion)}/` : null;
-  const releasePending = state => requireClean(state, resume && state ? new Set(state.pendingPaths.filter(path =>
+  const releasePending = state => requireClean(client, state, resume && state ? new Set(state.pendingPaths.filter(path =>
     path.startsWith(resumePrefix) || path === `${RELEASE_ROOT}/latest.json`)) : null);
-  releasePending((await client._driftState(Date.now() + 120000)).state);
+  await releasePending((await client._driftState(Date.now() + 120000)).state);
   // Pre-write reads stay inside the per-operation cap: the file tree is listed
   // once, then the files it showed are read in one sandbox batch, so no read
   // lists the whole tree again. Nothing is written if any of them fails.
@@ -64,8 +70,8 @@ export async function releaseAtomicaui(client, { requestedVersion, breakingChang
   if (resume && !existingRelease.length) throw new Error(`AtomicAUI ${selected} has no interrupted release to resume.`);
   const kitPackage = Buffer.from(preRead.get('package.json').content);
   const scan = await client.inventoryVendor(ATOMICAUI_ROOT, { includeBytes: true });
-  releasePending(scan.state);
-  if (resume && (!scan.state.pendingCount || existingRelease.some(path => !scan.state.pendingPaths.includes(path)))) {
+  const stale = await releasePending(scan.state);
+  if (resume && (!scan.state.pendingCount || existingRelease.some(path => !scan.state.pendingPaths.includes(path) || stale.includes(path)))) {
     throw new Error(`AtomicAUI ${selected} is not an entirely unsaved release folder; immutable release refused.`);
   }
   const release = buildRelease({ inventory: scan.inventory, contents: scan.contents, kitPackage, version: selected, breakingChanges,
@@ -75,7 +81,7 @@ export async function releaseAtomicaui(client, { requestedVersion, breakingChang
   const expected = [...output.keys()].sort();
   const expectedSet = new Set(expected);
   if (resume && (existingRelease.some(path => !expectedSet.has(path)) ||
-      scan.state.pendingPaths.some(path => !expectedSet.has(path)))) {
+      scan.state.pendingPaths.some(path => !expectedSet.has(path) && !stale.includes(path)))) {
     throw new Error('Interrupted AtomicAUI release contains an unexpected path.');
   }
   const completed = [];
@@ -128,7 +134,7 @@ export async function releaseAtomicaui(client, { requestedVersion, breakingChang
       throw new Error('AtomicAUI saved release verification did not match.');
     }
   }
-  requireClean((await client._driftState(Date.now() + 120000)).state);
+  await requireClean(client, (await client._driftState(Date.now() + 120000)).state);
   return { version: selected, fileCount: release.manifest.files.length, releasePaths: expected.length,
     archiveParts: release.manifest.archive.parts.length, manifestSha256: digest(release.output.get(`${prefix}manifest.json`)),
     latest: movesLatest ? selected : current.version,
@@ -140,9 +146,9 @@ export async function releaseAtomicaui(client, { requestedVersion, breakingChang
 export async function verifyAtomicauiRelease(client, requestedVersion) {
   const selected = version(requestedVersion);
   const before = (await client._driftState(Date.now() + 120000)).state;
-  requireClean(before);
+  await requireClean(client, before);
   const actual = await client.inventoryVendor(RELEASE_ROOT, { includeBytes: true });
-  requireClean(actual.state);
+  await requireClean(client, actual.state);
   if (actual.state.savedVersion !== before.savedVersion) throw new Error('Make version changed during release verification.');
   const requested = new Set();
   const fetchImpl = async url => {
@@ -168,7 +174,7 @@ export async function verifyAtomicauiRelease(client, requestedVersion) {
     throw new Error('Saved AtomicAUI release differs: latest.json');
   }
   const after = (await client._driftState(Date.now() + 120000)).state;
-  requireClean(after);
+  await requireClean(client, after);
   if (after.savedVersion !== before.savedVersion) throw new Error('Make version changed during release verification.');
   return { version: selected, releasePaths: saved.length, sourceFiles: release.manifest.files.length, latest: isLatest,
     manifestSha256: release.manifestSha256, savedGitSha: after.savedVersion,
@@ -378,16 +384,16 @@ export async function installSoloRelease(client, release, { mode, resume = false
   const ownPath = path => insideVendor(path) || appPaths.includes(path);
   const allowed = state => resume && Array.isArray(state?.pendingPaths) ? new Set(state.pendingPaths.filter(ownPath)) : null;
   const pending = (await client._driftState(Date.now() + 120000)).state;
-  requireClean(pending, allowed(pending));
-  if (resume && !pending.pendingCount) throw new Error(`No interrupted AtomicAUI ${mode} exists to resume.`);
-  const pendingSet = new Set(pending.pendingPaths);
+  const stale = await requireClean(client, pending, allowed(pending));
+  const pendingSet = new Set(pending.pendingPaths.filter(path => !stale.includes(path)));
+  if (resume && !pendingSet.size) throw new Error(`No interrupted AtomicAUI ${mode} exists to resume.`);
   const differs = path => { throw new Error(`Interrupted AtomicAUI ${mode} differs from the verified release: ${path}`); };
   const names = fileNames(await client.files());
   const hasVendor = [...names].some(insideVendor);
   if (mode === 'upgrade' && !hasVendor) throw new Error('AtomicAUI is not installed. Use add.');
   const scan = hasVendor ? await client.inventoryVendor(ATOMICAUI_ROOT, { includeBytes: true })
     : { inventory: new Map(), contents: new Map(), state: pending };
-  requireClean(scan.state, allowed(scan.state));
+  await requireClean(client, scan.state, allowed(scan.state));
   const vendor = JSON.parse(decode(release.files.get('VENDOR.json')));
   vendor.atomicauiRelease = { version: release.manifest.version, manifestSha256: release.manifestSha256, site: release.site };
   const vendorContent = format(vendor);
@@ -507,7 +513,7 @@ export async function installSoloRelease(client, release, { mode, resume = false
   } catch (error) { error.completedWrites = writes.map(path => ({ path })); throw error; }
   const saved = await client.saveVersion(`AtomicAUI ${release.manifest.version} ${report.downgrade ? 'downgrade' : mode}`, [...new Set(writes)].sort());
   const verify = await client.inventoryVendor(ATOMICAUI_ROOT, { includeBytes: true });
-  requireClean(verify.state);
+  await requireClean(client, verify.state);
   if (verify.inventory.size !== release.files.size) throw new Error('Saved AtomicAUI vendor file count differs.');
   for (const item of release.manifest.files) {
     if (item.path === 'VENDOR.json') continue;
