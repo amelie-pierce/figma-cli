@@ -1,0 +1,24 @@
+CHANGELOG.md
+  s_1cb7693fb20831::t_3c0cd9ca5cd07d 7
+_vaults/figma-cli/wiki/make/deploy.md
+  s_1cb7693fb20831::t_5cf2f8e64bda65 105,172
+_vaults/figma-cli/wiki/make/persistence.md
+  s_1cb7693fb20831::t_c5c1115e7cabfa 11
+  s_1cb7693fb20831::t_d91c469dcf6e4b 9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "edcf72a90d9db269b4ad4e9e27530465f2fc0ffa",
+  "prompts": {},
+  "sessions": {
+    "s_1cb7693fb20831": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "be610e2e-6f5e-428a-8890-fc3656621b07",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    }
+  }
+}
