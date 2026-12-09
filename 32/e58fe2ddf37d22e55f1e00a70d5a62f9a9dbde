@@ -1,0 +1,38 @@
+tests/make-deploy-status.test.js
+  s_c148227dde798d::t_78cedbbf30eb16 4,10-11,95-164
+  s_c148227dde798d::t_4b5db817584e49 165
+REFERENCE.md
+  s_c148227dde798d::t_ed6fc931b234bf 561-572
+skills/figma-make-team/SKILL.md
+  s_c148227dde798d::t_ed6fc931b234bf 105
+tests/make-deploy-runner.test.js
+  s_c148227dde798d::t_78cedbbf30eb16 12,357-434
+src/make-deploy-lock.js
+  s_c148227dde798d::t_d8e630cf79f94e 11-20,61,65-66
+src/make-deploy-status.js
+  s_c148227dde798d::t_38383dd9c210f2 5-16,31-32,39,50-52,57,60-69,71-79
+src/make-deploy-runner.js
+  s_c148227dde798d::t_d8e630cf79f94e 45-47,50
+CHANGELOG.md
+  s_c148227dde798d::t_ed6fc931b234bf 7
+skills/figma-make/SKILL.md
+  s_c148227dde798d::t_ed6fc931b234bf 251
+_vaults/figma-cli/wiki/make/deploy.md
+  s_c148227dde798d::t_932fca57d5afe4 75-86
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "32e58fe2ddf37d22e55f1e00a70d5a62f9a9dbde",
+  "prompts": {},
+  "sessions": {
+    "s_c148227dde798d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1dcb0cd3-b2c8-49df-964b-bd0e9724ac3d",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    }
+  }
+}
