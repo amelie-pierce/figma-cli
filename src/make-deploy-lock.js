@@ -8,6 +8,16 @@ export const DEPLOY_LEASE_MS = 120000;
 export const deployLockPath = (key, home = homedir()) => join(home, '.figma-cli', 'deploys', 'locks', createHash('sha256').update(key).digest('hex'));
 const locked = (message, code = 'DEPLOY_WRITER_LOCKED') => Object.assign(new Error(message), { code });
 const expired = state => state.leaseUntil <= Date.now();
+const RENEW_SECONDS = DEPLOY_LEASE_MS / 4000;
+const holderText = (lease, pid) => `run ${lease.runId}${pid ? `, PID ${pid}` : ''}`;
+
+// Who holds the lease and what to do next. Refusals happen before any Make connection,
+// so this text is all an operator sees; it names no lock-file path and no token.
+const liveMessage = (key, lease, pid) => `A deploy writer for ${key} (${holderText(lease, pid)}) holds a live lease until ${new Date(lease.leaseUntil).toISOString()}. ` +
+  `A live writer renews its lease every ${RENEW_SECONDS} s, so a retry or --clear-stale-lock cannot take it: run make deploy status --file ${key} and wait for the writer to finish.`;
+const staleMessage = (key, lease, pid) => `Stale deploy lock for ${key}: the lease of the writer (${holderText(lease, pid)}) expired` +
+  `${lease.leaseUntil > 0 ? ` at ${new Date(lease.leaseUntil).toISOString()}` : ''}. Inspect make deploy status --file ${key}, ` +
+  'then run once with --resume <receipt> --clear-stale-lock (a plain retry gets this same error).';
 
 export function readDeployLease(key, { home } = {}) {
   const dir = deployLockPath(key, home);
@@ -48,12 +58,12 @@ function compareAndSwap(key, home, observed, next) {
   } finally { rmSync(temp, { force: true }); }
 }
 
-export function acquireDeployLock(key, { home, clearStale = false, token = randomUUID(), runId = randomUUID(), leaseMs = DEPLOY_LEASE_MS } = {}) {
+export function acquireDeployLock(key, { home, clearStale = false, token = randomUUID(), runId = randomUUID(), leaseMs = DEPLOY_LEASE_MS, holderPid } = {}) {
   if (!Number.isFinite(leaseMs) || leaseMs < 100) throw new Error('Deploy lease must be at least 100ms.');
   while (true) {
     const observed = readDeployLease(key, { home });
-    if (observed.token && !expired(observed)) throw locked(`A deploy writer for ${key} holds a live lease. Check make deploy status --file ${key}.`);
-    if (observed.token && !clearStale) throw locked(`Stale deploy lock for ${key}. Inspect make deploy status --file ${key}, then retry with --clear-stale-lock.`, 'DEPLOY_STALE_LOCK');
+    if (observed.token && !expired(observed)) throw locked(liveMessage(key, observed, holderPid?.(observed.runId)));
+    if (observed.token && !clearStale) throw locked(staleMessage(key, observed, holderPid?.(observed.runId)), 'DEPLOY_STALE_LOCK');
     if (compareAndSwap(key, home, observed, { token, runId, leaseUntil: Date.now() + leaseMs })) return { key, home, token, runId, leaseMs };
   }
 }

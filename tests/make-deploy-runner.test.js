@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { acquireDeployLock, readDeployRunner, releaseDeployLock, renewDeployLock, startDetachedDeploy, startDeployHeartbeat, guardDeployClient } from '../src/make-deploy-runner.js';
 import { assertDeployLock, deployLockPath, readDeployLease } from '../src/make-deploy-lock.js';
-import { deployStatus } from '../src/make-deploy-status.js';
+import { deployStatus, formatDeployStatus } from '../src/make-deploy-status.js';
 import { deployDir, planDigest, RECEIPT_SCHEMA } from '../src/make-deploy.js';
 
 const projectFile = path => fileURLToPath(new URL(`../${path}`, import.meta.url));
@@ -353,4 +353,82 @@ it('public detached CLI starts from a path with spaces using an offline client',
   assert.equal(record.exitCode, 1);
   assert.match(readFileSync(result.logPath, 'utf8'), /offline fake client failure/);
   await waitFor(() => !readDeployLease('key', { home }).token);
+});
+
+it('the live-lease refusal names the holder and says a live writer renews every 30 s, so wait', t => {
+  const home = temporary(t);
+  const hash = createHash('sha256').update('key').digest('hex');
+  mkdirSync(join(deployDir(home), 'runners', hash), { recursive: true });
+  const owner = acquireDeployLock('key', { home, token: 'holder-token', runId: 'holder-run' });
+  writeFileSync(join(deployDir(home), 'runners', hash, 'holder-run.json'), JSON.stringify({ id: 'holder-run', fileKey: 'key', sequence: 1, pid: 4242, token: 'holder-token' }));
+  for (const clearStale of [false, true]) {
+    assert.throws(() => acquireDeployLock('key', { home, clearStale }), error => {
+      assert.equal(error.code, 'DEPLOY_WRITER_LOCKED');
+      assert.match(error.message, /run holder-run, PID 4242/);
+      assert.match(error.message, /live lease until \d{4}-\d\d-\d\dT/);
+      assert.match(error.message, /renews its lease every 30 s/);
+      assert.match(error.message, /make deploy status --file key and wait/);
+      assert.doesNotMatch(error.message, /holder-token/);
+      return true;
+    });
+  }
+  releaseDeployLock(owner);
+});
+
+it('the live-lease refusal leaves the PID out when no runner record names one', t => {
+  const home = temporary(t);
+  const owner = acquireDeployLock('key', { home, runId: 'foreground-run' });
+  assert.throws(() => acquireDeployLock('key', { home }), error => {
+    assert.match(error.message, /\(run foreground-run\) holds a live lease/);
+    assert.doesNotMatch(error.message, /PID/);
+    return true;
+  });
+  releaseDeployLock(owner);
+});
+
+it('the stale-lock refusal says when the lease expired and gives one next step, and a plain retry keeps getting it', async t => {
+  const home = temporary(t);
+  const first = acquireDeployLock('key', { home, runId: 'dead-run', leaseMs: 100 });
+  await delay(150);
+  const expectedAt = new Date(readDeployLease('key', { home }).leaseUntil).toISOString();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    assert.throws(() => acquireDeployLock('key', { home }), error => {
+      assert.equal(error.code, 'DEPLOY_STALE_LOCK');
+      assert.ok(error.message.includes(`(run dead-run) expired at ${expectedAt}`), error.message);
+      assert.match(error.message, /make deploy status --file key/);
+      assert.match(error.message, /run once with --resume <receipt> --clear-stale-lock/);
+      assert.match(error.message, /plain retry gets this same error/);
+      return true;
+    });
+  }
+  const replacement = acquireDeployLock('key', { home, clearStale: true });
+  releaseDeployLock(first);
+  releaseDeployLock(replacement);
+});
+
+it('status says a dead runner died of an expired lease, with no exit code and no finish time', async t => {
+  const home = temporary(t);
+  const path = childFixture(home, `
+    import { awaitDetachedStart, acknowledgeDetachedStart } from ${JSON.stringify(moduleUrl)};
+    await awaitDetachedStart(); await acknowledgeDetachedStart(); setInterval(() => {}, 1000);
+  `);
+  const result = await startDetachedDeploy('key', [], { home, cliEntry: path });
+  const live = formatDeployStatus(deployStatus({ fileKey: 'key', home }));
+  assert.match(live, new RegExp(`runner: running, alive \\(run ${result.runId}, PID ${result.pid}\\)`));
+  assert.match(live, /lease live until \d{4}-\d\d-\d\dT[\d:.]+Z \(run /);
+  assert.match(live, /expected finish: /);
+  process.kill(result.pid, 'SIGKILL');
+  const now = Date.now;
+  t.mock.method(Date, 'now', () => now() + 180000);
+  const status = deployStatus({ fileKey: 'key', home });
+  const text = formatDeployStatus(status);
+  assert.match(text, new RegExp(`runner: died, not alive: lease expired \\(run ${result.runId}, PID ${result.pid}, observed \\d{4}-`));
+  assert.match(text, /lease expired at \d{4}-\d\d-\d\dT[\d:.]+Z \(run /);
+  assert.doesNotMatch(text, /exit pending/);
+  assert.doesNotMatch(text, /expected finish/);
+  assert.equal(status.eta, null);
+  assert.equal(status.runner.alive, false);
+  assert.equal(status.runner.reason, 'lease-expired');
+  // The first read fenced the expired lease; a later read still reports it as expired, without a time.
+  assert.match(formatDeployStatus(deployStatus({ fileKey: 'key', home })), new RegExp(`\\nlease expired \\(run ${result.runId}\\)`));
 });

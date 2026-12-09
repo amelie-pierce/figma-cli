@@ -558,8 +558,18 @@ from what Make holds.
 run ID, PID and private log path after the child acknowledges startup. The child
 writes progress and its final JSON to that log. Startup failure is recorded and
 the child is stopped before the lock is released.
-`make deploy status --file KEY` reports the runner as running, finished, failed,
-or died alongside receipt progress. Apply, verify, resume and abort take a local
+`make deploy status --file KEY` reports the runner as running (alive), finished,
+failed, or died alongside receipt progress. A dead runner reads `died, not alive:
+lease expired` with the time it was observed (never `exit pending`), and the
+`expected finish` line is left out whenever the runner is not alive (`eta` is
+`null` in `--json`). A `lease` line, read-only and present even with `runner: none`,
+says `lease live until T (run X)`, `lease expired at T (run X)` (without the time
+once an earlier status read fenced it) or `no lease`; `--json` carries it as
+`lease {state, runId, leaseUntil}`, never the owner token. `DEPLOY_WRITER_LOCKED`
+names the holder (run ID, PID when a runner record has one, lease end) and says a
+live writer renews its lease every 30 s, so the next step is to check status and
+wait. `DEPLOY_STALE_LOCK` says when the lease expired and gives one next step: run
+`--resume <receipt> --clear-stale-lock` once; a plain retry gets the same error. Apply, verify, resume and abort take a local
 writer lock for the exact Make file key before connecting. A second writer refuses.
 After a crash, inspect status and retry the intended operation with
 `--clear-stale-lock`; this clears only an expired writer lease. A running deploy
