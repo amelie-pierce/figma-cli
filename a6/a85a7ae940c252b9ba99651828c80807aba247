@@ -1,0 +1,27 @@
+package.json
+  s_98756a61c88fc8::t_b9f029c8d155ad 3
+.claude-plugin/marketplace.json
+  s_98756a61c88fc8::t_b9f029c8d155ad 12
+README.md
+  s_98756a61c88fc8::t_b9f029c8d155ad 74,121
+.claude-plugin/plugin.json
+  s_98756a61c88fc8::t_b9f029c8d155ad 3
+package-lock.json
+  s_98756a61c88fc8::t_91417a308681ef 3,9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a6a85a7ae940c252b9ba99651828c80807aba247",
+  "prompts": {},
+  "sessions": {
+    "s_98756a61c88fc8": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "814f2a27-e57f-47f3-911f-47d29d842eb1",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    }
+  }
+}
