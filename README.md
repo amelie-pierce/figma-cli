@@ -71,7 +71,7 @@ For Make work, write readable React/TSX directly through the CLI using stdin. Ke
 With Node.js 22 LTS installed, run:
 
 ```sh
-npm install -g https://github.com/amelie-pierce/figma-cli/archive/refs/tags/v2.2.5-make.2.tar.gz
+npm install -g https://github.com/amelie-pierce/figma-cli/archive/refs/tags/v2.2.5-make.3.tar.gz
 figma-cli skills status
 ```
 
@@ -118,7 +118,7 @@ npm update notification is disabled so it cannot replace the Make extension.
 ### Install with Node.js, including GitHub Copilot
 
 Download and extract [this fork's ZIP](https://github.com/amelie-pierce/figma-cli/archive/refs/heads/main.zip).
-The archive includes `install.mjs`; the older `v2.2.5-make.2` tag does not.
+The archive includes `install.mjs`; tags before `v2.2.5-make.3` do not.
 Use a Node.js 22 runner to launch `install.mjs` from the extracted folder with
 arguments `--agent copilot`. An IDE Node launch configuration works without an
 integrated terminal. To register Claude Code and Codex too, use `--agent all`.
