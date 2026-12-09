@@ -71,18 +71,18 @@ export function savedBaseline(status) {
   const head = savedHead(status);
   if (!head.ok) {
     return state.pendingPaths.length
-      ? { ok: false, code: 'DEPLOY_MAKE_AHEAD', reason: `Make lists ${state.pendingPaths.length} unsaved change(s) ${JSON.stringify(state.pendingPaths)}; ${head.reason}` }
+      ? { ok: false, code: 'DEPLOY_MAKE_AHEAD', paths: state.pendingPaths, reason: `Make lists ${state.pendingPaths.length} unsaved change(s) ${JSON.stringify(state.pendingPaths)}; ${head.reason}` }
       : head;
   }
   if (!head.checkpoint) {
     return state.pendingPaths.length
-      ? { ok: false, code: 'DEPLOY_MAKE_AHEAD', reason: `Make lists ${state.pendingPaths.length} unsaved change(s) ${JSON.stringify(state.pendingPaths)}` }
+      ? { ok: false, code: 'DEPLOY_MAKE_AHEAD', paths: state.pendingPaths, reason: `Make lists ${state.pendingPaths.length} unsaved change(s) ${JSON.stringify(state.pendingPaths)}` }
       : { ok: true, checkpoint: false };
   }
   const additions = savedCheckpointAdds(status);
   const foreign = state.pendingPaths.filter(path => !additions.has(path));
   if (foreign.length) {
-    return { ok: false, code: 'DEPLOY_MAKE_AHEAD', reason: `Make lists pending paths outside the saved checkpoint additions or with different content ${JSON.stringify(foreign)}` };
+    return { ok: false, code: 'DEPLOY_MAKE_AHEAD', paths: foreign, reason: `Make lists pending paths outside the saved checkpoint additions or with different content ${JSON.stringify(foreign)}` };
   }
   return { ok: true, checkpoint: true };
 }

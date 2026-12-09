@@ -135,7 +135,8 @@ test('team mode refusals change nothing', async t => {
     ['a marker for another repo', status({ makeFlat: withMarker, markerBytes: Buffer.from(markerContent('ExactKey', 'owner/else')) }),
       [Buffer.from(markerContent('ExactKey', 'owner/else'))], /already names owner\/else/, 'MAKE_MODE_MISMATCH'],
     ['an unreadable marker', status({ makeFlat: withMarker, markerBytes: Buffer.from('{') }), [Buffer.from('{')], /not valid UTF-8 JSON/, 'MAKE_MARKER_INVALID'],
-    ['VFS and sandbox disagreeing', status({ markerBytes: null }), [marker], /disagree/, undefined],
+    ['VFS and sandbox disagreeing', status({ markerBytes: null }), [marker],
+      /disagree: the open tab \(client VFS\) holds \d+ bytes \(git hash [a-f0-9]{12}\); the sandbox has no copy; the saved version has none\. The open tab is the copy that differs from Make's saved version.*rerun the same figma-cli make mode team command\. Nothing was changed\.$/, undefined],
   ];
   for (const [name, before, vfs, message, code] of cases) {
     const { client, calls } = fakeClient({ statuses: [before], vfs });

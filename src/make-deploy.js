@@ -10,6 +10,8 @@ import { savedBaseline, savedCheckpointAdds } from './make-checkpoint.js';
 import { requireLocalVendorUnedited } from './make-vendor-lock.js';
 import { isSizeChecked, sizeWarnings } from './make-size.js';
 import { notInventoried } from './make-unread.js';
+import { markerDisagreement, markerViews } from './make-marker-state.js';
+import { contentDiff, dependencyAheadNote, dependencyChanges, unsavedEdits, unsavedPaths } from './make-unsaved.js';
 import { reloadReminder, staleSaveNotice, staleTabNotice, untaggedDeployNotice } from './make-deploy-notices.js';
 import { importOrder } from './make-deploy-order.js';
 import { nextDeploySequence } from './make-deploy-runner.js';
@@ -426,20 +428,6 @@ export function localMain(ctx, repo, { fetch = true } = {}) {
 
 // --- Make state and the plan -------------------------------------------------
 
-// Paths whose content differs (git blob), ignoring file modes: Make commits
-// files it writes as 100644 whatever main says.
-export function contentDiff(a, b, skip = () => false) {
-  return [...new Set([...a.keys(), ...b.keys()])].filter(path => !skip(path) && a.get(path)?.blob !== b.get(path)?.blob).sort();
-}
-
-// Paths Make's working copy holds unsaved, by content. A path the inventory
-// never reads is not one, nor is Make's own config: its version carries
-// Make's working copy, and deploy never writes, creates or deletes it.
-function unsavedEdits(status) {
-  const unread = notInventoried(status.workingFlat);
-  return contentDiff(status.workingFlat, status.makeFlat, path => isMakeManaged(path) || unread(path));
-}
-
 // mainFlat: a lockfile Make's own install rewrote to main's content is not an
 // edit (the deploy writes it again through the client).
 export function requireMakeReady(status, ui, mainFlat = new Map()) {
@@ -448,12 +436,33 @@ export function requireMakeReady(status, ui, mainFlat = new Map()) {
   try { state = requireGitMode(status.persistence); }
   catch (error) { fail(`Make is not ready for a deploy: ${error.message}`, 'DEPLOY_MAKE_STATE'); }
   const baseline = savedBaseline(status);
-  if (!baseline.ok) fail(`${baseline.reason}. Nothing was deployed.`, baseline.code);
+  if (!baseline.ok) fail(`${baseline.reason}. Nothing was deployed.`, baseline.code, baseline.paths ? { paths: baseline.paths } : {});
   if (status.history?.generationInProgress) fail('A Make AI generation is running. Nothing was deployed.', 'DEPLOY_MAKE_BUSY');
   const unsaved = unsavedEdits(status)
     .filter(path => !(isLockfile(path) && status.workingFlat.get(path)?.blob === mainFlat.get(path)?.blob));
-  if (unsaved.length) fail(`Make's working copy has unsaved edits in ${JSON.stringify(unsaved)}. Nothing was deployed.`, 'DEPLOY_MAKE_AHEAD');
+  if (unsaved.length) fail(`Make's working copy has unsaved edits in ${JSON.stringify(unsaved)}. Nothing was deployed.`, 'DEPLOY_MAKE_AHEAD', { paths: unsaved });
   return state;
+}
+
+// Make rewrites its own package.json (and so its lockfile) and lists it as
+// pending. When nothing but dependency files is unsaved, a refusal says so and
+// names the changed dependency lines. Best effort: if the files cannot be
+// read the refusal keeps its note without lines. The decision is unchanged.
+async function explainDependencyAhead(error, client, status) {
+  if (error.code !== 'DEPLOY_MAKE_AHEAD' || !Array.isArray(error.paths) || !error.paths.length) return error;
+  const all = [...new Set([...error.paths, ...(unsavedPaths(status) ?? [])])].sort();
+  if (!all.every(isDependency)) return error;
+  let changes = null;
+  if (all.includes('package.json')) {
+    try {
+      const saved = (await client.readSaved(['package.json'])).get('package.json');
+      const working = await client.readDurable('package.json');
+      changes = saved == null || !working?.exists ? null : dependencyChanges(saved, working.content);
+    } catch { /* the lines are optional */ }
+  }
+  error.message = `${error.message.replace(/ Nothing was deployed\.$/, '')} ${dependencyAheadNote({ paths: all, changes, fileKey: client.fileKey })} Nothing was deployed.`;
+  error.dependencyChanges = changes;
+  return error;
 }
 
 // Make must hold exactly what the last deploy put there. The base is the
@@ -644,7 +653,9 @@ export async function requireTeamMode(client, status) {
   const vfs = await client.projectMarker();
   const sandbox = status ? status.markerBytes ?? null : vfs;
   if ((vfs == null) !== (sandbox == null) || (vfs && !Buffer.from(vfs).equals(Buffer.from(sandbox)))) {
-    fail(`Make client VFS and sandbox disagree on ${PROJECT_MARKER}. Nothing was deployed.`, 'DEPLOY_MAKE_STATE');
+    const marker = markerViews(vfs, sandbox, status);
+    const text = markerDisagreement(marker, { unsaved: status ? unsavedPaths(status) : null, rerun: `figma-cli make deploy --file ${client.fileKey}` });
+    fail(`${text} Nothing was deployed.`, 'DEPLOY_MAKE_STATE', { marker });
   }
   const mode = detectMode(parseMarker(vfs, client.fileKey));
   if (mode.mode === 'solo') {
@@ -714,7 +725,10 @@ async function prepare(client, { dir, reviewed, overrideMake = false, deleteMake
     if (!SHA.test(status.head || '') || !Array.isArray(state.pendingPaths) || state.pendingCount !== state.pendingPaths.length) {
       fail('Make sandbox head or pending paths are unavailable.', 'DEPLOY_MAKE_STATE');
     }
-  } else state = requireMakeReady(status, ui, mainFlat);
+  } else {
+    try { state = requireMakeReady(status, ui, mainFlat); }
+    catch (error) { throw await explainDependencyAhead(error, client, status); }
+  }
   const gitattributes = mainFlat.get('.gitattributes');
   const mainLfs = lfsMatcher(gitattributes ? readBlob(ctx.root, gitattributes.blob).toString('utf8') : null);
   const isLfs = path => mainLfs(path) || (status.isLfs ? status.isLfs(path) : false);
