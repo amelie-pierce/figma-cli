@@ -75,12 +75,14 @@ delivery are **UNVERIFIED**.
 Interrupted deploys: liveness is only "the lease has not expired" (no PID identity),
 so a laptop that slept or a killed writer reads as alive until its lease lapses, then
 `died, not alive: lease expired`. `make deploy status` prints that wording (never
-`exit pending`), leaves out `expected finish` for a runner that is not alive, and adds
+`exit pending`), leaves out `expected finish` for a writer that cannot finish (a runner
+that is not alive, or no runner and no live lease), and adds
 a read-only `lease` line (`live until T`, `expired at T` or `no lease`) that also
 covers `runner: none` (a foreground or recovery writer). `DEPLOY_WRITER_LOCKED` names
 the holder and says a live writer renews every 30 s (wait); `DEPLOY_STALE_LOCK` says
-when the lease expired and to run `--resume <receipt> --clear-stale-lock` once. The
-fenced lease loses its original expiry time, so a later status read says only
+the lease expired and to run `--resume <receipt> --clear-stale-lock` once. The
+fenced lease loses its original expiry time, so only the read that fences it (a status
+read or a refusal) gives the time; a later status read or refusal says only
 `lease expired`. Coverage: `tests/make-deploy-runner.test.js` and
 `tests/make-deploy-status.test.js`. Live Make is **UNVERIFIED** (offline fixtures only).
 

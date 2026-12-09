@@ -406,6 +406,34 @@ it('the stale-lock refusal says when the lease expired and gives one next step, 
   releaseDeployLock(replacement);
 });
 
+it('the stale-lock refusal keeps the expiry time when its own runner read fences a dead runner\'s lease', async t => {
+  const home = temporary(t);
+  const hash = createHash('sha256').update('key').digest('hex');
+  mkdirSync(join(deployDir(home), 'runners', hash), { recursive: true });
+  const first = acquireDeployLock('key', { home, token: 'dead-token', runId: 'dead-run', leaseMs: 100 });
+  writeFileSync(join(deployDir(home), 'runners', hash, 'dead-run.json'),
+    JSON.stringify({ id: 'dead-run', fileKey: 'key', sequence: 1, pid: 999, token: 'dead-token', finishedAt: null }));
+  await delay(150);
+  const lease = readDeployLease('key', { home });
+  const expectedAt = new Date(lease.leaseUntil).toISOString();
+  assert.throws(() => acquireDeployLock('key', { home }), error => {
+    assert.equal(error.code, 'DEPLOY_STALE_LOCK');
+    assert.ok(error.message.includes(`(run dead-run, PID 999) expired at ${expectedAt}.`), error.message);
+    assert.match(error.message, /run once with --resume <receipt> --clear-stale-lock/);
+    assert.doesNotMatch(error.message, /dead-token/);
+    return true;
+  });
+  const fenced = readDeployLease('key', { home });
+  assert.equal(fenced.sequence, lease.sequence + 1);
+  assert.equal(fenced.leaseUntil, 0);
+  assert.equal(fenced.runId, 'dead-run');
+  assert.equal(readDeployRunner('key', { home }).reason, 'lease-expired');
+  assert.throws(() => acquireDeployLock('key', { home }), { code: 'DEPLOY_STALE_LOCK' });
+  const replacement = acquireDeployLock('key', { home, clearStale: true });
+  releaseDeployLock(first);
+  releaseDeployLock(replacement);
+});
+
 it('status says a dead runner died of an expired lease, with no exit code and no finish time', async t => {
   const home = temporary(t);
   const path = childFixture(home, `

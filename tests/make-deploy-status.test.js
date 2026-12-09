@@ -13,9 +13,11 @@ import { readDeployLease } from '../src/make-deploy-lock.js';
 const cliEntry = fileURLToPath(new URL('../src/index.js', import.meta.url));
 
 describe('make deploy status (receipt only)', () => {
-  it('reports completed writes, timing and ETA from a fixture receipt', t => {
+  it('reports completed writes, timing and ETA from a fixture receipt whose writer holds a live lease', t => {
     const home = mkdtempSync(join(tmpdir(), 'deploy-status-'));
     t.after(() => rmSync(home, { recursive: true, force: true }));
+    const owner = acquireDeployLock('key', { home, runId: 'foreground-run' });
+    t.after(() => releaseDeployLock(owner));
     const dir = deployDir(home);
     mkdirSync(dir, { recursive: true });
     const plan = { files: [{ path: 'src/a.ts' }, { path: 'src/b.ts' }, { path: 'src/c.ts' }] };
@@ -39,6 +41,8 @@ describe('make deploy status (receipt only)', () => {
   it('uses the current write segment and keeps the estimate fixed between writes', t => {
     const home = mkdtempSync(join(tmpdir(), 'deploy-status-'));
     t.after(() => rmSync(home, { recursive: true, force: true }));
+    const owner = acquireDeployLock('key', { home, runId: 'foreground-run' });
+    t.after(() => releaseDeployLock(owner));
     const dir = deployDir(home);
     mkdirSync(dir, { recursive: true });
     const plan = { files: [{ path: 'src/a.ts' }, { path: 'src/b.ts' }, { path: 'src/c.ts' }] };
@@ -131,6 +135,31 @@ describe('make deploy status (lease, read only)', () => {
 
     releaseDeployLock(owner);
     assert.deepEqual(deployStatus({ fileKey: 'key', home }).lease, { state: 'none' });
+  });
+
+  it('promises a finish time only while the writer of a runner-less deploy holds a live lease', async t => {
+    const home = mkdtempSync(join(tmpdir(), 'deploy-status-'));
+    t.after(() => rmSync(home, { recursive: true, force: true }));
+    // 1 of 2 files written in the 60 s after 01:00, so the last file is due at 01:02.
+    receiptFor(home, [{ path: 'src/a.ts' }]);
+    const none = deployStatus({ fileKey: 'key', home });
+    assert.equal(none.eta, null);
+    assert.doesNotMatch(formatDeployStatus(none), /expected finish/);
+
+    const owner = acquireDeployLock('key', { home, runId: 'foreground-run', leaseMs: 200 });
+    const live = deployStatus({ fileKey: 'key', home });
+    assert.equal(live.eta, '2026-10-15T01:02:00.000Z');
+    assert.match(formatDeployStatus(live), /\nexpected finish: 2026-10-15T01:02:00\.000Z\n/);
+
+    await new Promise(resolve => setTimeout(resolve, 260));
+    const expired = deployStatus({ fileKey: 'key', home });
+    assert.equal(expired.runner, null);
+    assert.equal(expired.lease.state, 'expired');
+    assert.equal(expired.eta, null);
+    const text = formatDeployStatus(expired);
+    assert.doesNotMatch(text, /expected finish/);
+    assert.match(text, /runner: none\nlease expired at \d{4}-\d\d-\d\dT[\d:.]+Z \(run foreground-run\)/);
+    releaseDeployLock(owner);
   });
 
   it('reports an unreadable lease instead of failing the status', t => {

@@ -46,8 +46,9 @@ const publishFinal = (key, runId, home, result) => {
 const recordedPid = (key, home) => runId => { try { return json(runnerPath(key, runId, home))?.pid ?? null; } catch { return null; } };
 
 export function acquireDeployLock(key, options = {}) {
+  const earlierLease = readDeployLease(key, { home: options.home });
   readDeployRunner(key, { home: options.home });
-  return acquireLease(key, { holderPid: recordedPid(key, options.home), ...options });
+  return acquireLease(key, { holderPid: recordedPid(key, options.home), earlierLease, ...options });
 }
 
 export function nextDeploySequence(key, { home } = {}) {

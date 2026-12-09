@@ -15,6 +15,9 @@ function readLease(fileKey, home) {
   } catch (error) { return { state: 'unreadable', error: error.message }; }
 }
 
+// A writer that is not alive will not finish the remaining writes, so no finish time is promised.
+const canFinish = (runner, lease) => runner ? runner.alive : lease?.state === 'live';
+
 // A local receipt and runner view. No Make client, git, or GitHub operation is involved.
 export function deployStatus({ receiptPath, fileKey, home } = {}) {
   if (receiptPath && fileKey) throw new Error('Choose --receipt or --file.');
@@ -48,8 +51,7 @@ export function deployStatus({ receiptPath, fileKey, home } = {}) {
     ? Math.round((lastMs - segmentMs) / segmentWrites / 1000) : null;
   const remaining = Math.max(0, total - completed);
   const publicRunner = runner?.id && runner.id === receipt.runnerId ? runner : null;
-  // A runner that is not alive will not finish the remaining writes, so no finish time is promised.
-  const eta = !(publicRunner && !publicRunner.alive) && receipt.stage === 'writing' && receipt.outcome === 'uncertain' && remaining && averageSecondsPerFile != null
+  const eta = canFinish(publicRunner, lease) && receipt.stage === 'writing' && receipt.outcome === 'uncertain' && remaining && averageSecondsPerFile != null
     ? new Date(lastMs + remaining * averageSecondsPerFile * 1000).toISOString() : null;
   return { receiptPath: receipt.receiptPath, deployId: receipt.deployId, fileKey: receipt.fileKey,
     completedWrites: completed, totalWrites: total, stage: receipt.stage, outcome: receipt.outcome,
@@ -72,7 +74,7 @@ export function formatDeployStatus(status) {
   const lines = [`deploy: ${status.completedWrites}/${status.totalWrites ?? '?'} ${status.stage} (${status.outcome})`,
     `started: ${status.startedAt}`, `last write: ${status.lastWriteAt || 'none'}`,
     `average: ${status.averageSecondsPerFile == null ? 'unknown' : `${status.averageSecondsPerFile}s/file`}`];
-  if (!runner || runner.alive) lines.push(`expected finish: ${status.eta || 'unknown'}`);
+  if (canFinish(runner, lease)) lines.push(`expected finish: ${status.eta || 'unknown'}`);
   lines.push(`receipt: ${status.receiptPath || 'pending'}`, `runner: ${runner ? runnerText(runner) : 'none'}`);
   if (leaseText(lease)) lines.push(leaseText(lease));
   if (runner) lines.push(`log: ${runner.logPath}`);
