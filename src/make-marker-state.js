@@ -48,7 +48,7 @@ export function staleCopy(views) {
 
 const describe = (name, view) => view.present ? `${name} holds ${view.bytes} bytes (git hash ${short(view.blob)})`
   : view.present === false ? `${name} has no copy` : `${name} could not be read`;
-const savedText = view => view.present ? `the saved version holds a copy (git hash ${short(view.blob)})`
+const savedText = view => view.present ? `the saved version holds a copy identified by its git hash ${short(view.blob)} (the hash shows which copy differs)`
   : view.present === false ? 'the saved version has none' : 'the saved version is unknown (Make has no saved version to compare with)';
 
 function unsavedText(unsaved) {

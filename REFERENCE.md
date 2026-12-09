@@ -341,7 +341,8 @@ GitHub. It reports:
   copies of `.figma-cli/project.json`: the open tab's own file store (`tab`, the
   client VFS), the sandbox's working copy (`sandbox`) and the saved version
   (`saved`). Each of `tab` and `sandbox` is `{ present: false }` or `{ present:
-  true, bytes, sha256, blob }`; `saved` is `{ present, blob }`, or `{ present:
+  true, bytes, sha256, blob }`; `saved` is `{ present, blob }`, identified by its
+  git hash only (the saved tree records no size), or `{ present:
   null }` when Make has no saved version to compare with (an unreadable tab copy is
   `{ present: null, error }`). `blob` is the git hash, comparable across all three.
   Sizes and hashes only: the marker's content is never printed. `agree` is `true`
@@ -603,8 +604,9 @@ Normal deploy guards, each refusing with nothing written:
   the marker's repo (`DEPLOY_REPO_MISMATCH`);
 - the open tab's and the sandbox's copies of `.figma-cli/project.json` agree
   (`DEPLOY_MAKE_STATE`, checked first; `--override-make` has no way past it). The
-  refusal names the copy that differs from the saved version, each copy's size and
-  git hash (never content), the unsaved paths a reload would drop and the next
+  refusal names the copy that differs from the saved version, the tab's and the
+  sandbox's size and every copy's git hash (the saved copy is identified by its
+  hash only; never content), the unsaved paths a reload would drop and the next
   step: reload the Make file when exactly one copy differs, or stop and report
   when both differ or the saved version is unknown. `error.marker` carries the
   same `{ tab, sandbox, saved, agree }` as `make status`; `make mode` refuses with
@@ -633,7 +635,11 @@ Normal deploy guards, each refusing with nothing written:
   unsaved path keeps the plain message;
 - Make's saved tree equals the tree of the newest `make-deploy/<n>` tag's
   commit (`DEPLOY_MAKE_AHEAD`: Make was edited outside deploys; bring the edits
-  into `main` first with the coming `make rescue` step). A tag receipt naming a
+  into `main` first with the coming `make rescue` step). When every path that
+  differs is `package.json` or a lockfile (Make saved its own dependency change,
+  through an AI turn or a checkpoint save), the message instead adds the changed
+  dependency lines from the tag's `package.json` to Make's saved one and the same
+  next step as above: bring it into `main`, then the reviewed override. A tag receipt naming a
   different `mainTree` is refused (`DEPLOY_MAKE_STATE`). The first deploy's base is
   Make's saved tree. No earlier deploy of the file may be unfinished
   (`DEPLOY_UNFINISHED` names the recovery command).

@@ -444,37 +444,50 @@ export function requireMakeReady(status, ui, mainFlat = new Map()) {
   return state;
 }
 
-// Make rewrites its own package.json (and so its lockfile) and lists it as
-// pending. When nothing but dependency files is unsaved, a refusal says so and
-// names the changed dependency lines. Best effort: if the files cannot be
-// read the refusal keeps its note without lines. The decision is unchanged.
+// Make rewrites its own package.json (and so its lockfile). A make-ahead
+// refusal that names nothing but dependency files gets this note: Make changed
+// them itself, the dependency lines that changed from the first package.json
+// text read() returns to the second, and the next step. Best effort: if either
+// text cannot be read the note has no lines. null when another path is named.
+// The decision is unchanged.
+async function dependencyNote(paths, fileKey, read) {
+  if (!paths.every(isDependency)) return null;
+  let changes = null;
+  if (paths.includes('package.json')) {
+    try {
+      const [from, to] = await read();
+      changes = from == null || to == null ? null : dependencyChanges(from, to);
+    } catch { /* the lines are optional */ }
+  }
+  return dependencyAheadNote({ paths, changes, fileKey });
+}
+
+// The unsaved refusals: Make lists package.json as pending; its lockfile it
+// never lists. Lines from the saved version to the working copy.
 async function explainDependencyAhead(error, client, status) {
   if (error.code !== 'DEPLOY_MAKE_AHEAD' || !Array.isArray(error.paths) || !error.paths.length) return error;
   const all = [...new Set([...error.paths, ...(unsavedPaths(status) ?? [])])].sort();
-  if (!all.every(isDependency)) return error;
-  let changes = null;
-  if (all.includes('package.json')) {
-    try {
-      const saved = (await client.readSaved(['package.json'])).get('package.json');
-      const working = await client.readDurable('package.json');
-      changes = saved == null || !working?.exists ? null : dependencyChanges(saved, working.content);
-    } catch { /* the lines are optional */ }
-  }
-  error.message = `${error.message.replace(/ Nothing was deployed\.$/, '')} ${dependencyAheadNote({ paths: all, changes, fileKey: client.fileKey })} Nothing was deployed.`;
-  error.dependencyChanges = changes;
+  const note = await dependencyNote(all, client.fileKey, async () => {
+    const saved = (await client.readSaved(['package.json'])).get('package.json');
+    const working = await client.readDurable('package.json');
+    return [saved, working?.exists ? working.content : null];
+  });
+  if (note) error.message = `${error.message.replace(/ Nothing was deployed\.$/, '')} ${note} Nothing was deployed.`;
   return error;
 }
 
 // Make must hold exactly what the last deploy put there. The base is the
 // newest tag's mainTree; on the first deploy it is Make's saved tree itself.
 // ignored: paths main's or the base's DEPLOY_IGNORE kept out of deploys.
-export function requireBase(status, base, { isLfs = () => false, ignored = () => false } = {}) {
+// readPackages(): the base's and Make's saved package.json texts, for the
+// dependency note when only dependency files differ.
+export async function requireBase(status, base, { isLfs = () => false, ignored = () => false, fileKey, readPackages } = {}) {
   const skip = path => alwaysExcluded(path) || ignored(path) || isLfs(path) || (path === PROJECT_MARKER && !base.flat.has(PROJECT_MARKER));
   const ahead = contentDiff(status.makeFlat, base.flat, skip);
-  if (ahead.length) {
-    fail(`Make was edited outside deploys since ${base.tag}: ${ahead.length} path(s) differ from what was deployed ${JSON.stringify(ahead.slice(0, 20))}. ` +
-      'Deploy refuses to overwrite them (make-ahead). Bring them into main first with the coming make rescue step, then deploy.', 'DEPLOY_MAKE_AHEAD', { paths: ahead });
-  }
+  if (!ahead.length) return;
+  const note = await dependencyNote(ahead, fileKey, readPackages);
+  fail(`Make was edited outside deploys since ${base.tag}: ${ahead.length} path(s) differ from what was deployed ${JSON.stringify(ahead.slice(0, 20))}. ` +
+    `Deploy refuses to overwrite them (make-ahead). ${note ?? 'Bring them into main first with the coming make rescue step, then deploy.'}`, 'DEPLOY_MAKE_AHEAD', { paths: ahead });
 }
 
 const ignoredReason = (path, m, k) => {
@@ -741,7 +754,11 @@ async function prepare(client, { dir, reviewed, overrideMake = false, deleteMake
     const blob = hash => readBlob(ctx.root, hash);
     const now = ignoreMatcher(ignoreOf(mainFlat, blob));
     const then = ignoreMatcher(ignoreOf(base.flat, blob));
-    if (!overrideMake) requireBase(status, base, { isLfs, ignored: path => now(path) || then(path) });
+    if (!overrideMake) {
+      await requireBase(status, base, { isLfs, ignored: path => now(path) || then(path), fileKey: client.fileKey,
+        readPackages: async () => [base.flat.has('package.json') ? blob(base.flat.get('package.json').blob).toString('utf8') : null,
+          (await client.readSaved(['package.json'])).get('package.json')] });
+    }
   } else base = { source: 'first-deploy', flat: status.makeFlat };
   const plan = buildPlan({ fileKey: client.fileKey, repo, n, main: { ...main, flat: mainFlat }, status, base,
     mainBytes, overrideMake, deleteMakeOnly, entries: normalizeEntries(entries) });

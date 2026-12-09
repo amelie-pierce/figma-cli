@@ -47,8 +47,9 @@ export function dependencyChanges(savedText, workingText) {
   return changes;
 }
 
-// The sentence a DEPLOY_MAKE_AHEAD refusal gains when the only unsaved paths
-// are package.json and lockfiles: Make's own install changed them. `changes`
+// The sentence a DEPLOY_MAKE_AHEAD refusal gains when the only unsaved or
+// make-ahead paths are package.json and lockfiles: Make's own install changed
+// them. `changes`
 // is dependencyChanges() or null when it could not be read.
 export function dependencyAheadNote({ paths, changes, fileKey }) {
   const parts = [];
