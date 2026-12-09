@@ -28,9 +28,9 @@ reload (`tests/live/make-tracker-lag.mjs:1`).
 
 The CLI routes `make write` through `writeDurableConfirmed`, `make delete`
 through `deleteDurable`, and ordinary `make save-version` through
-`saveVersion` (`src/commands/make.js:272`, `src/commands/make.js:284`,
-`src/commands/make.js:307`). Deploy writes use the same client; resume reads
-`projectStatus` before checking the receipt (`src/make-deploy.js:1169`).
+`saveVersion` (`src/commands/make.js:280`, `src/commands/make.js:292`,
+`src/commands/make.js:315`). Deploy writes use the same client; resume reads
+`projectStatus` before checking the receipt (`src/make-deploy.js:1201`).
 
 - The pre-write and pre-delete guards still require the saved version and
   pending paths to equal their earlier snapshot. SHA and page-side content
@@ -65,8 +65,8 @@ through `deleteDurable`, and ordinary `make save-version` through
   fail-closed refusal (`src/make-client.js:692`, `src/make-client.js:1279`).
 - Deploy resume calls `projectStatus`, so it receives the coherent inventory
   after settlement; `plannedState` still checks all unsaved content and pending
-  paths against the reviewed plan (`src/make-deploy.js:1169`,
-  `src/make-deploy.js:791`). No prototype was used for live validation.
+  paths against the reviewed plan (`src/make-deploy.js:1201`,
+  `src/make-deploy.js:823`). No prototype was used for live validation.
 - The deploy save (`saveCheckedVersion` with `listed`) derives the listed set
   from the saved tree and the checked working copy, then settles the tracker
   to it before pinning the state passed to `createVersion`. A resume whose

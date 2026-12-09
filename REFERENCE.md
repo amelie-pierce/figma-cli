@@ -346,7 +346,8 @@ GitHub. It reports:
   true, bytes, sha256, blob }`; `saved` is `{ present, blob }`, identified by its
   git hash only (the saved tree records no size), or `{ present:
   null }` when Make has no saved version to compare with (an unreadable tab copy is
-  `{ present: null, error }`). `blob` is the git hash, comparable across all three.
+  `{ present: null, error }` and an `attention` item; the status still completes).
+  `blob` is the git hash, comparable across all three.
   Sizes and hashes only: the marker's content is never printed. `agree` is `true`
   when the tab and the sandbox hold the same bytes and so does the saved version
   (when known), `false` otherwise, `null` when a copy is unknown. When the tab and the
@@ -605,15 +606,15 @@ Normal deploy guards, each refusing with nothing written:
   from; `DEPLOY_NOT_TEAM`: ambiguous or invalid marker) and the clone's origin is
   the marker's repo (`DEPLOY_REPO_MISMATCH`);
 - the open tab's and the sandbox's copies of `.figma-cli/project.json` agree
-  (`DEPLOY_MAKE_STATE`, checked first; `--override-make` has no way past it). The
-  refusal names the copy that differs from the saved version, the tab's and the
-  sandbox's size and every copy's git hash (the saved copy is identified by its
-  hash only; never content), the unsaved paths a reload would drop and the next
-  step: reload the Make file when exactly one copy differs, or stop and report
-  when both differ or the saved version is unknown. The JSON error's `marker`
-  field (`error.marker`) carries the same `{ tab, sandbox, saved, agree }` as
-  `make status`; `make mode` refuses with
-  the same text (no code, "Nothing was changed");
+  (`DEPLOY_MAKE_STATE`, checked before the team-mode guard above;
+  `--override-make` has no way past it). The refusal names the copy that differs
+  from the saved version, the tab's and the sandbox's size and every copy's git
+  hash (the saved copy is identified by its hash only; never content), the
+  unsaved paths a reload would drop and the next step: reload the Make file when
+  exactly one copy differs, or stop and report when both differ or the saved
+  version is unknown. The JSON error's `marker` field (`error.marker`) carries
+  the same `{ tab, sandbox, saved, agree }` as `make status`; `make mode` refuses
+  with the same text (no code, "Nothing was changed");
 - your `gh` login has `admin` on the repo (`DEPLOY_NOT_ADMIN`, GET requests only);
 - the clone is on `main` (`DEPLOY_NOT_MAIN`), clean (`DEPLOY_DIRTY`), and after a
   fetch `HEAD` equals `origin/main` (`DEPLOY_NOT_CURRENT`); that commit came from a
