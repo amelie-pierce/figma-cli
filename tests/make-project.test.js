@@ -256,6 +256,22 @@ describe('make status', () => {
       assert.deepEqual(editorOnly.make.unsavedPaths, [], 'the sandbox has not seen the edit yet');
       assert.match(editorOnly.attention.at(-1), /Make holds 1 unsaved path\(s\) \["src\/App\.tsx"\]: a reload drops them/);
     });
+
+    it('lists a saved checkpoint addition Make still lists once the open tab has edited it', () => {
+      const withAddition = new Map([...saved, ...flat({ 'src/saved.ts': 'S' })]);
+      const listed = vfsBlob => {
+        const make = { ...makeSide({ saved: withAddition, state: { pendingCount: 1, pendingPaths: ['src/saved.ts'] } }), markerBytes: bytes,
+          headRef: 'ref: refs/heads/main', headFlat: saved, checkpoint: { activeRef: 'refs/heads/main', sourceCommit: sha('c') },
+          pendingVfsBlobs: new Map([['src/saved.ts', vfsBlob]]) };
+        return addMarkerState(buildStatus({ fileKey: KEY, make, marker: parseMarker(bytes, KEY) }), { make, vfsMarker: null, fileKey: KEY });
+      };
+      const edited = listed(blob('T'));
+      assert.deepEqual(edited.make.pendingPaths, ['src/saved.ts']);
+      assert.match(edited.attention.at(-1), /Make holds 1 unsaved path\(s\) \["src\/saved\.ts"\]: a reload drops them/);
+      const untouched = listed(blob('S'));
+      assert.deepEqual(untouched.make.stalePendingPaths, ['src/saved.ts']);
+      assert.match(untouched.attention.at(-1), /No unsaved path was found by content, so a reload should lose nothing\./);
+    });
   });
 
   const C = flat({ 'src/App.tsx': 'c', '.figma-cli/project.json': 'm' });

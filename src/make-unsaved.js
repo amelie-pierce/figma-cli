@@ -20,13 +20,15 @@ export function unsavedEdits(status) {
 }
 
 // Every path a reload would drop: those Make lists as pending, less the
-// entries proven saved (stale entries and saved checkpoint additions), plus
-// those that differ by content. null when the status carries neither.
+// entries proven saved, plus those that differ by content. With the tab's
+// content read (make status) only a stale entry is proven saved; without it
+// (deploy, make mode) a saved checkpoint addition is, as savedBaseline takes
+// it. null when the status carries neither.
 export function unsavedPaths(status) {
   const listed = Array.isArray(status?.persistence?.pendingPaths) ? status.persistence.pendingPaths : [];
   const known = status?.workingFlat instanceof Map && status?.makeFlat instanceof Map;
   if (!known && !listed.length) return null;
-  const saved = new Set([...classifyPending(status).stalePaths, ...savedCheckpointAdds(status)]);
+  const saved = new Set(status?.pendingVfsBlobs instanceof Map ? classifyPending(status).stalePaths : savedCheckpointAdds(status));
   return [...new Set([...(known ? unsavedEdits(status) : []), ...listed.filter(path => !saved.has(path))])].sort();
 }
 
