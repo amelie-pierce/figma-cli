@@ -1599,9 +1599,11 @@ describe('make deploy guards', () => {
     const s = setup(t);
     s.make.working.set(PROJECT_MARKER, Buffer.from(markerContent(KEY, 'owner/other')));
     s.make.projectMarker = async () => Buffer.from(markerContent(KEY, 'owner/third'));
+    s.make.working.set('src/App.tsx', Buffer.from('export const App = () => "unsaved";\n'));
     const error = await deployPlan(s.make, s.opts, s.deps).catch(cause => cause);
     assert.equal(error.code, 'DEPLOY_MAKE_STATE');
     assert.match(error.message, /Both copies differ from Make's saved version/);
+    assert.match(error.message, /Make holds 1 unsaved path\(s\) \["src\/App\.tsx"\] that a reload would drop; name them in the report\. Stop here/);
     assert.match(error.message, /Stop here and report this to a repo admin, with the hashes above; do not reload, retry or change the mode\. Nothing was deployed\.$/);
     assert.doesNotMatch(error.message, /close the Make file|rerun|run figma-cli make mode/);
     assert.equal(error.marker.tab.bytes, Buffer.byteLength(markerContent(KEY, 'owner/third')));
@@ -1612,10 +1614,11 @@ describe('make deploy guards', () => {
     const s = setup(t);
     s.make.hasBaseline = false;
     s.make.projectMarker = async () => null;
+    s.make.working.set('src/App.tsx', Buffer.from('export const App = () => "unsaved";\n'));
     const error = await deployPlan(s.make, s.opts, s.deps).catch(cause => cause);
     assert.equal(error.code, 'DEPLOY_MAKE_STATE');
     assert.match(error.message, /the saved version is unknown \(Make has no saved version to compare with\)/);
-    assert.match(error.message, /cannot tell which copy is right\. Stop here and report this/);
+    assert.match(error.message, /cannot tell which copy is right\. Make holds 1 unsaved path\(s\) \["src\/App\.tsx"\] that a reload would drop; name them in the report\. Stop here and report this/);
     assert.doesNotMatch(error.message, /close the Make file/);
     assert.equal(error.marker.saved.present, null);
     assert.equal(error.marker.agree, false);
@@ -3636,6 +3639,20 @@ describe('make deploy: Make changed its own dependency files', () => {
     assert.equal(unread.message, 'Make lists 1 unsaved change(s) ["package.json"]. Nothing was deployed.');
   });
 
+  it('adds no note for a listed package.json that holds no change once parsed', async t => {
+    const plain = 'Make lists 1 unsaved change(s) ["package.json"]. Nothing was deployed.';
+    const stale = setup(t, { files });
+    stale.make.pending = () => ['package.json'];
+    const listed = await deployPlan(stale.make, stale.opts, stale.deps).catch(cause => cause);
+    assert.equal(listed.code, 'DEPLOY_MAKE_AHEAD');
+    assert.equal(listed.message, plain, 'Make still lists it, but its content equals the saved one');
+    const reformatted = setup(t, { files });
+    reformatted.make.working.set('package.json', Buffer.from(JSON.stringify(withVite('^8.0.5'))));
+    const formatting = await deployPlan(reformatted.make, reformatted.opts, reformatted.deps).catch(cause => cause);
+    assert.equal(formatting.code, 'DEPLOY_MAKE_AHEAD');
+    assert.equal(formatting.message, plain, 'whitespace alone is nobody\'s dependency change and nobody\'s edit');
+  });
+
   // Make keeps listing saved checkpoint additions after a restart (#62).
   const checkpointed = t => {
     const s = setup(t, { files: { ...files, 'src/saved.ts': 'saved\n' } });
@@ -3712,6 +3729,12 @@ describe('make deploy: Make changed its own dependency files', () => {
     assert.equal(error.code, 'DEPLOY_MAKE_AHEAD');
     assert.match(error.message, /\(make-ahead\)\. Bring them into main first with the coming make rescue step, then deploy\. package\.json differs outside its dependency lines, so it is someone's edit, not Make's own install: bring it into main through review\.$/);
     assert.doesNotMatch(error.message, /Make changed this itself|--override-make/);
+  });
+
+  it('keeps only the rescue advice when a saved package.json differs from the last deploy in formatting alone', async t => {
+    const error = await deployedThenSaved(t, s => s.make.working.set('package.json', Buffer.from(JSON.stringify(withVite('^8.0.5')))));
+    assert.equal(error.code, 'DEPLOY_MAKE_AHEAD');
+    assert.match(error.message, /\["package\.json"\]\. Deploy refuses to overwrite them \(make-ahead\)\. Bring them into main first with the coming make rescue step, then deploy\.$/);
   });
 });
 

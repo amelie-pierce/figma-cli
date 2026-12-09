@@ -220,12 +220,12 @@ describe('make status', () => {
     });
 
     it('says stop and report when both copies differ from the saved version, or the saved version is unknown', () => {
-      const both = report({ vfs: Buffer.from('{"a":1}'), markerBytes: Buffer.from('{"b":2}') });
-      assert.match(both.attention.at(-1), /Both copies differ from Make's saved version.*Stop here and report this to a repo admin, with the hashes above/);
+      const both = report({ vfs: Buffer.from('{"a":1}'), markerBytes: Buffer.from('{"b":2}'), working: new Map([...saved, ...flat({ 'src/App.tsx': 'b' })]) });
+      assert.match(both.attention.at(-1), /Both copies differ from Make's saved version.*Make holds 1 unsaved path\(s\) \["src\/App\.tsx"\] that a reload would drop; name them in the report\. Stop here and report this to a repo admin, with the hashes above/);
       assert.doesNotMatch(both.attention.at(-1), /close the Make file/);
       const unknown = report({ vfs: null, treeSource: 'sandbox-head' });
       assert.deepEqual(unknown.marker.saved, { present: null });
-      assert.match(unknown.attention.at(-1), /the saved version is unknown.*cannot tell which copy is right\. Stop here and report this/);
+      assert.match(unknown.attention.at(-1), /the saved version is unknown.*cannot tell which copy is right\. No unsaved path was found by content\. Stop here and report this/);
       const agreeing = report({ treeSource: 'sandbox-head' });
       assert.equal(agreeing.marker.agree, true, 'an unknown saved copy leaves agreement to the tab and the sandbox');
       assert.deepEqual(agreeing.attention, []);

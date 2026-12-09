@@ -51,13 +51,15 @@ const describe = (name, view) => view.present ? `${name} holds ${view.bytes} byt
 const savedText = view => view.present ? `the saved version holds a copy identified by its git hash ${short(view.blob)} (the hash shows which copy differs)`
   : view.present === false ? 'the saved version has none' : 'the saved version is unknown (Make has no saved version to compare with)';
 
-function unsavedText(unsaved) {
+// The unsaved paths a reload would drop. `reload`: the next step is a reload,
+// so they must be brought into main first; otherwise they go in the report.
+function unsavedText(unsaved, reload) {
   const paths = (unsaved ?? []).filter(path => path !== PROJECT_MARKER);
-  if (unsaved == null) return 'Check what Make holds unsaved first, because a reload drops it.';
-  if (!paths.length) return 'No unsaved path was found by content, so a reload should lose nothing.';
-  const shown = JSON.stringify(paths.slice(0, 10));
-  return `Make holds ${paths.length} unsaved path(s) ${shown}${paths.length > 10 ? ` and ${paths.length - 10} more` : ''}: ` +
-    'a reload drops them, so bring them into main first or confirm nobody needs them.';
+  if (unsaved == null) return reload ? 'Check what Make holds unsaved first, because a reload drops it.' : 'What Make holds unsaved could not be read.';
+  if (!paths.length) return `No unsaved path was found by content${reload ? ', so a reload should lose nothing' : ''}.`;
+  const shown = `${paths.length} unsaved path(s) ${JSON.stringify(paths.slice(0, 10))}${paths.length > 10 ? ` and ${paths.length - 10} more` : ''}`;
+  return reload ? `Make holds ${shown}: a reload drops them, so bring them into main first or confirm nobody needs them.`
+    : `Make holds ${shown} that a reload would drop; name them in the report.`;
 }
 
 // The refusal for a tab and a sandbox that disagree on the marker. The same
@@ -69,14 +71,14 @@ export function markerDisagreement(views, { unsaved, rerun }) {
   const stale = staleCopy(views);
   if (stale === 'both') {
     return `${lead} Both copies differ from Make's saved version, so a reload cannot be trusted to repair this and make mode would refuse on the same check. ` +
-      'Stop here and report this to a repo admin, with the hashes above; do not reload, retry or change the mode.';
+      `${unsavedText(unsaved, false)} Stop here and report this to a repo admin, with the hashes above; do not reload, retry or change the mode.`;
   }
   if (stale === 'unknown') {
     return `${lead} Without a saved version figma-cli cannot tell which copy is right. ` +
-      'Stop here and report this to a repo admin, with the hashes above; do not reload, retry or change the mode.';
+      `${unsavedText(unsaved, false)} Stop here and report this to a repo admin, with the hashes above; do not reload, retry or change the mode.`;
   }
   return `${lead} ${stale === 'tab' ? 'The open tab' : 'The sandbox'} is the copy that differs from Make's saved version, so this Make session is out of step. ` +
-    `${unsavedText(unsaved)} Then close the Make file, open it again, wait until it is idle and rerun ${rerun}.`;
+    `${unsavedText(unsaved, true)} Then close the Make file, open it again, wait until it is idle and rerun ${rerun}.`;
 }
 
 // One line for make status: "absent", "66 bytes, git c5d51152f201", "unknown".

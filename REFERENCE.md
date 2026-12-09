@@ -636,8 +636,9 @@ Normal deploy guards, each refusing with nothing written:
   changed lines (`vite ^8.0.5 -> ~8.1.7`; lockfiles are only named) and says Make
   changed it itself: bring it into `main` through a pull request, then use the
   reviewed override. A `package.json` that differs outside its dependency lines
-  is someone's edit, and the message says so; one that cannot be read, or any
-  other unsaved path, keeps the plain message. The decision is the same;
+  is someone's edit, and the message says so; one that cannot be read, one with
+  no change once parsed (a stale listing or a formatting-only rewrite), or any
+  other unsaved path keeps the plain message. The decision is the same;
 - Make's saved tree equals the tree of the newest `make-deploy/<n>` tag's
   commit (`DEPLOY_MAKE_AHEAD`: Make was edited outside deploys; bring the edits
   into `main` first with the coming `make rescue` step). When every path that

@@ -57,11 +57,12 @@ export function dependencyChanges(fromText, toText) {
 // package.json, null when it could not be read. Make changed them itself
 // (`own`) only when package.json, if named, changed in dependency lines alone:
 // the text then names those lines and the next step. A package.json changed
-// outside them is someone's edit. null when package.json could not be read.
+// outside them is someone's edit. null when package.json could not be read or
+// holds no change once parsed (a stale listing, a formatting-only rewrite).
 export function dependencyAheadNote({ paths, changes, fileKey }) {
   const pkg = paths.includes('package.json');
-  if (pkg && changes == null) return null;
-  if (pkg && (changes.other || !changes.lines.length)) {
+  if (pkg && (changes == null || (!changes.other && !changes.lines.length))) return null;
+  if (pkg && changes.other) {
     return { own: false, text: 'package.json differs outside its dependency lines, so it is someone\'s edit, not Make\'s own install: bring it into main through review.' };
   }
   const parts = [];
