@@ -241,11 +241,20 @@ describe('make status', () => {
       assert.match(unreadable.attention.at(-1), /copy of \.figma-cli\/project\.json could not be read: Make is busy/);
     });
 
-    it('leaves the marker out when the tab copy was not read, as the older callers do', () => {
-      const make = makeSide({ saved });
-      const result = addMarkerState(buildStatus({ fileKey: KEY, make, marker: parseMarker(null, KEY) }), { make, fileKey: KEY });
-      assert.equal(result.marker, undefined);
-      assert.deepEqual(result.make.unsavedPaths, []);
+    it('lists an edit only the open tab holds, but not a stale pending entry Make already saved', () => {
+      const listed = vfsBlob => {
+        const make = { ...makeSide({ saved, state: { pendingCount: 1, pendingPaths: ['src/App.tsx'] } }), markerBytes: bytes,
+          pendingVfsBlobs: new Map([['src/App.tsx', vfsBlob]]) };
+        return addMarkerState(buildStatus({ fileKey: KEY, make, marker: parseMarker(bytes, KEY) }), { make, vfsMarker: null, fileKey: KEY });
+      };
+      const stale = listed(blob('a'));
+      assert.deepEqual(stale.make.stalePendingPaths, ['src/App.tsx']);
+      assert.match(stale.attention.at(-1), /No unsaved path was found by content, so a reload should lose nothing\./);
+      assert.doesNotMatch(stale.attention.at(-1), /src\/App\.tsx/);
+      const editorOnly = listed(blob('b'));
+      assert.deepEqual(editorOnly.make.pendingPaths, ['src/App.tsx']);
+      assert.deepEqual(editorOnly.make.unsavedPaths, [], 'the sandbox has not seen the edit yet');
+      assert.match(editorOnly.attention.at(-1), /Make holds 1 unsaved path\(s\) \["src\/App\.tsx"\]: a reload drops them/);
     });
   });
 

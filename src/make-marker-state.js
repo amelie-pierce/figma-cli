@@ -92,11 +92,10 @@ export function markerUnsaved(views) {
 
 // make status: add the marker's three copies, an attention line when they
 // differ and the unsaved paths by content (the deploy computation) to a result
-// buildStatus built. Read-only; `vfsMarker` is the tab's copy (undefined when
-// it was not read), `vfsMarkerError` why it could not be.
+// buildStatus built. Read-only; `vfsMarker` is the tab's copy (null for none),
+// `vfsMarkerError` why it could not be read.
 export function addMarkerState(result, { make, vfsMarker, vfsMarkerError, fileKey }) {
   result.make.unsavedPaths = unsavedEdits(make);
-  if (vfsMarker === undefined && !vfsMarkerError) return result;
   const marker = markerViews(vfsMarker ?? null, make.markerBytes ?? null, make, { tabError: vfsMarkerError });
   result.marker = marker;
   if (vfsMarkerError) result.attention.push(`The open tab's copy of ${PROJECT_MARKER} could not be read: ${vfsMarkerError}`);

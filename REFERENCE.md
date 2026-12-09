@@ -336,7 +336,9 @@ GitHub. It reports:
   - `unsavedPaths`: the paths the working copy holds unsaved **by content** (the
     computation `make deploy` uses: Make-managed `.figma/make/` config and
     never-read paths left out). Unlike Make's own list it shows dot-folder paths
-    and lockfiles. These are what a tab reload would drop.
+    and lockfiles, but not an edit only the open tab holds so far (that one is in
+    `pendingPaths`). A tab reload drops both: check `pendingPaths` and
+    `unsavedPaths` together; the marker attention line lists both.
 - **Marker copies**, `marker: { tab, sandbox, saved, agree }`: Make keeps three
   copies of `.figma-cli/project.json`: the open tab's own file store (`tab`, the
   client VFS), the sandbox's working copy (`sandbox`) and the saved version
@@ -608,8 +610,9 @@ Normal deploy guards, each refusing with nothing written:
   sandbox's size and every copy's git hash (the saved copy is identified by its
   hash only; never content), the unsaved paths a reload would drop and the next
   step: reload the Make file when exactly one copy differs, or stop and report
-  when both differ or the saved version is unknown. `error.marker` carries the
-  same `{ tab, sandbox, saved, agree }` as `make status`; `make mode` refuses with
+  when both differ or the saved version is unknown. The JSON error's `marker`
+  field (`error.marker`) carries the same `{ tab, sandbox, saved, agree }` as
+  `make status`; `make mode` refuses with
   the same text (no code, "Nothing was changed");
 - your `gh` login has `admin` on the repo (`DEPLOY_NOT_ADMIN`, GET requests only);
 - the clone is on `main` (`DEPLOY_NOT_MAIN`), clean (`DEPLOY_DIRTY`), and after a
@@ -628,18 +631,21 @@ Normal deploy guards, each refusing with nothing written:
   and the saved commit has valid `Figma-Checkpoint-Metadata`. Missing metadata,
   changed content and unrelated pending paths refuse the deploy
   (`DEPLOY_MAKE_BUSY`, `DEPLOY_MAKE_STATE`, `DEPLOY_CHECKPOINT_METADATA`, `DEPLOY_MAKE_AHEAD`).
-  When every unsaved path is `package.json` or a lockfile, the `DEPLOY_MAKE_AHEAD`
-  message adds the changed dependency lines (`vite ^8.0.5 -> ~8.1.7`; lockfiles are
-  only named) and says Make changed it itself: bring it into `main` through a pull
-  request, then use the reviewed override. The decision is the same; any other
-  unsaved path keeps the plain message;
+  When every unsaved path is `package.json` or a lockfile and `package.json`
+  changed in its dependency lines alone, the `DEPLOY_MAKE_AHEAD` message adds the
+  changed lines (`vite ^8.0.5 -> ~8.1.7`; lockfiles are only named) and says Make
+  changed it itself: bring it into `main` through a pull request, then use the
+  reviewed override. A `package.json` that differs outside its dependency lines
+  is someone's edit, and the message says so; one that cannot be read, or any
+  other unsaved path, keeps the plain message. The decision is the same;
 - Make's saved tree equals the tree of the newest `make-deploy/<n>` tag's
   commit (`DEPLOY_MAKE_AHEAD`: Make was edited outside deploys; bring the edits
   into `main` first with the coming `make rescue` step). When every path that
   differs is `package.json` or a lockfile (Make saved its own dependency change,
-  through an AI turn or a checkpoint save), the message instead adds the changed
-  dependency lines from the tag's `package.json` to Make's saved one and the same
-  next step as above: bring it into `main`, then the reviewed override. A tag receipt naming a
+  through an AI turn or a checkpoint save), the same rule compares the tag's
+  `package.json` with Make's saved one: dependency lines alone give the changed
+  lines and the next step above (bring it into `main`, then the reviewed
+  override) in place of the rescue advice. A tag receipt naming a
   different `mainTree` is refused (`DEPLOY_MAKE_STATE`). The first deploy's base is
   Make's saved tree. No earlier deploy of the file may be unfinished
   (`DEPLOY_UNFINISHED` names the recovery command).

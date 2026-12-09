@@ -1,3 +1,4 @@
+import { classifyPending, savedCheckpointAdds } from './make-checkpoint.js';
 import { isMakeManaged } from './make-project.js';
 import { notInventoried } from './make-unread.js';
 
@@ -18,48 +19,55 @@ export function unsavedEdits(status) {
   return contentDiff(status.workingFlat, status.makeFlat, path => isMakeManaged(path) || unread(path));
 }
 
-// Every path a reload would drop: those Make lists as pending plus those that
-// differ by content. null when the status carries neither.
+// Every path a reload would drop: those Make lists as pending, less the
+// entries proven saved (stale entries and saved checkpoint additions), plus
+// those that differ by content. null when the status carries neither.
 export function unsavedPaths(status) {
   const listed = Array.isArray(status?.persistence?.pendingPaths) ? status.persistence.pendingPaths : [];
   const known = status?.workingFlat instanceof Map && status?.makeFlat instanceof Map;
   if (!known && !listed.length) return null;
-  return [...new Set([...(known ? unsavedEdits(status) : []), ...listed])].sort();
+  const saved = new Set([...classifyPending(status).stalePaths, ...savedCheckpointAdds(status)]);
+  return [...new Set([...(known ? unsavedEdits(status) : []), ...listed.filter(path => !saved.has(path))])].sort();
 }
 
 const DEPENDENCY_SECTIONS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
 
-// The dependency lines that differ between two package.json texts, as
-// { section, name, from, to } (null for an absent side). null when either text
-// is not a package.json object. Names and ranges only, never other content.
-export function dependencyChanges(savedText, workingText) {
-  let saved, working;
-  try { saved = JSON.parse(savedText); working = JSON.parse(workingText); } catch { return null; }
-  if (!saved || !working || typeof saved !== 'object' || typeof working !== 'object') return null;
-  const changes = [];
+// How two package.json texts differ: `lines`, the dependency lines that
+// differ as { section, name, from, to } (null for an absent side), and
+// `other`, whether anything outside the dependency sections differs. null when
+// either text is not a package.json object. Names and ranges only.
+export function dependencyChanges(fromText, toText) {
+  let before, after;
+  try { before = JSON.parse(fromText); after = JSON.parse(toText); } catch { return null; }
+  if (!before || !after || typeof before !== 'object' || typeof after !== 'object') return null;
+  const lines = [];
   for (const section of DEPENDENCY_SECTIONS) {
-    const from = saved[section] && typeof saved[section] === 'object' ? saved[section] : {};
-    const to = working[section] && typeof working[section] === 'object' ? working[section] : {};
+    const from = before[section] && typeof before[section] === 'object' ? before[section] : {};
+    const to = after[section] && typeof after[section] === 'object' ? after[section] : {};
     for (const name of [...new Set([...Object.keys(from), ...Object.keys(to)])].sort()) {
-      if (from[name] !== to[name]) changes.push({ section, name, from: from[name] ?? null, to: to[name] ?? null });
+      if (from[name] !== to[name]) lines.push({ section, name, from: from[name] ?? null, to: to[name] ?? null });
     }
   }
-  return changes;
+  const rest = json => JSON.stringify(Object.entries(json).filter(([key]) => !DEPENDENCY_SECTIONS.includes(key)));
+  return { lines, other: rest(before) !== rest(after) };
 }
 
-// The sentence a DEPLOY_MAKE_AHEAD refusal gains when the only unsaved or
-// make-ahead paths are package.json and lockfiles: Make's own install changed
-// them. `changes`
-// is dependencyChanges() or null when it could not be read.
+// What a DEPLOY_MAKE_AHEAD refusal adds when the only unsaved or make-ahead
+// paths are package.json and lockfiles. `changes` is dependencyChanges() for
+// package.json, null when it could not be read. Make changed them itself
+// (`own`) only when package.json, if named, changed in dependency lines alone:
+// the text then names those lines and the next step. A package.json changed
+// outside them is someone's edit. null when package.json could not be read.
 export function dependencyAheadNote({ paths, changes, fileKey }) {
-  const parts = [];
-  if (paths.includes('package.json')) {
-    parts.push(changes == null ? 'package.json (its dependency lines could not be read)'
-      : changes.length ? `package.json ${changes.map(({ name, from, to }) => `${name} ${from ?? '(none)'} -> ${to ?? '(removed)'}`).join(', ')}`
-        : 'package.json (no dependency line changed)');
+  const pkg = paths.includes('package.json');
+  if (pkg && changes == null) return null;
+  if (pkg && (changes.other || !changes.lines.length)) {
+    return { own: false, text: 'package.json differs outside its dependency lines, so it is someone\'s edit, not Make\'s own install: bring it into main through review.' };
   }
+  const parts = [];
+  if (pkg) parts.push(`package.json ${changes.lines.map(({ name, from, to }) => `${name} ${from ?? '(none)'} -> ${to ?? '(removed)'}`).join(', ')}`);
   const lockfiles = paths.filter(path => path !== 'package.json');
   if (lockfiles.length) parts.push(`${lockfiles.join(', ')} (regenerated by Make's install)`);
-  return `Only dependency files differ, so Make changed this itself (its own dependency install), not a person's source edit: ${parts.join('; ')}. ` +
-    `Bring it into main through a pull request, then use the reviewed override: figma-cli make deploy --file ${fileKey} --override-make.`;
+  return { own: true, text: `Only dependency files differ, so Make changed this itself (its own dependency install), not a person's source edit: ${parts.join('; ')}. ` +
+    `Bring it into main through a pull request, then use the reviewed override: figma-cli make deploy --file ${fileKey} --override-make.` };
 }

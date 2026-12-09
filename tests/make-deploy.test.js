@@ -3616,17 +3616,54 @@ describe('make deploy: Make changed its own dependency files', () => {
     await deployPlan(clean.make, clean.opts, clean.deps).catch(cause => assert.notEqual(cause.code, 'DEPLOY_MAKE_AHEAD'));
   });
 
-  it('says so when package.json differs outside its dependency sections or cannot be read', async t => {
-    const s = setup(t, { files });
-    s.make.working.set('package.json', Buffer.from(text({ ...withVite('^8.0.5'), scripts: { build: 'vite build --mode x' } })));
-    const error = await deployPlan(s.make, s.opts, s.deps).catch(cause => cause);
-    assert.match(error.message, /package\.json \(no dependency line changed\)/);
+  it('does not blame Make for a package.json changed outside its dependency lines, nor for one it cannot read', async t => {
+    const someone = 'Make lists 1 unsaved change(s) ["package.json"]. package.json differs outside its dependency lines, so it is ' +
+      'someone\'s edit, not Make\'s own install: bring it into main through review. Nothing was deployed.';
+    const scripts = setup(t, { files });
+    scripts.make.working.set('package.json', Buffer.from(text({ ...withVite('^8.0.5'), scripts: { build: 'vite build --mode x' } })));
+    const edited = await deployPlan(scripts.make, scripts.opts, scripts.deps).catch(cause => cause);
+    assert.equal(edited.code, 'DEPLOY_MAKE_AHEAD');
+    assert.equal(edited.message, someone);
+    const both = setup(t, { files });
+    both.make.working.set('package.json', Buffer.from(text({ ...withVite('~8.1.7'), scripts: { build: 'vite build --mode x' } })));
+    const mixed = await deployPlan(both.make, both.opts, both.deps).catch(cause => cause);
+    assert.equal(mixed.message, someone, 'a dependency bump next to a scripts edit is still someone\'s edit');
     const broken = setup(t, { files });
     viteBump(broken);
     broken.make.readSaved = async () => { throw new Error('Make is busy'); };
     const unread = await deployPlan(broken.make, broken.opts, broken.deps).catch(cause => cause);
     assert.equal(unread.code, 'DEPLOY_MAKE_AHEAD');
-    assert.match(unread.message, /package\.json \(its dependency lines could not be read\)/);
+    assert.equal(unread.message, 'Make lists 1 unsaved change(s) ["package.json"]. Nothing was deployed.');
+  });
+
+  // Make keeps listing saved checkpoint additions after a restart (#62).
+  const checkpointed = t => {
+    const s = setup(t, { files: { ...files, 'src/saved.ts': 'saved\n' } });
+    s.make.checkpointMode = true;
+    s.make.checkpointSource = s.make.head = 'c'.repeat(40);
+    s.make.sandbox.delete('src/saved.ts');
+    return s;
+  };
+
+  it('names the lines when Make still lists a saved checkpoint addition next to its package.json', async t => {
+    const s = checkpointed(t);
+    viteBump(s);
+    assert.deepEqual(s.make.pending(), ['package.json', 'src/saved.ts']);
+    const error = await deployPlan(s.make, s.opts, s.deps).catch(cause => cause);
+    assert.equal(error.code, 'DEPLOY_MAKE_AHEAD');
+    assert.deepEqual(error.paths, ['package.json']);
+    assert.match(error.message, /Only dependency files differ, so Make changed this itself.*package\.json vite \^8\.0\.5 -> ~8\.1\.7\./);
+    assert.deepEqual(s.make.writes, []);
+  });
+
+  it('does not list a saved checkpoint addition as unsaved in the marker refusal', async t => {
+    const s = checkpointed(t);
+    s.make.projectMarker = async () => null;
+    assert.deepEqual(s.make.pending(), ['src/saved.ts']);
+    const error = await deployPlan(s.make, s.opts, s.deps).catch(cause => cause);
+    assert.equal(error.code, 'DEPLOY_MAKE_STATE');
+    assert.match(error.message, /No unsaved path was found by content, so a reload should lose nothing\./);
+    assert.doesNotMatch(error.message, /src\/saved\.ts/);
   });
 
   // Make saved its own change (an AI turn or a server-side checkpoint), so
@@ -3666,6 +3703,15 @@ describe('make deploy: Make changed its own dependency files', () => {
     assert.equal(error.code, 'DEPLOY_MAKE_AHEAD');
     assert.match(error.message, /\["package\.json","src\/App\.tsx"\]\. Deploy refuses to overwrite them \(make-ahead\)\. Bring them into main first with the coming make rescue step, then deploy\.$/);
     assert.doesNotMatch(error.message, /Only dependency files differ|vite/);
+  });
+
+  it('keeps the rescue advice and names someone\'s edit when a saved package.json changed outside its dependency lines', async t => {
+    const error = await deployedThenSaved(t, s => {
+      s.make.working.set('package.json', Buffer.from(text({ ...withVite('^8.0.5'), scripts: { build: 'vite build --mode x' } })));
+    });
+    assert.equal(error.code, 'DEPLOY_MAKE_AHEAD');
+    assert.match(error.message, /\(make-ahead\)\. Bring them into main first with the coming make rescue step, then deploy\. package\.json differs outside its dependency lines, so it is someone's edit, not Make's own install: bring it into main through review\.$/);
+    assert.doesNotMatch(error.message, /Make changed this itself|--override-make/);
   });
 });
 

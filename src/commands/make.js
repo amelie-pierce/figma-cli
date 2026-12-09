@@ -48,6 +48,7 @@ function failure(error) {
     ...(error.code === 'MAKE_SESSION_ONLY_REQUIRED' || error.code === 'MAKE_VENDOR_LOCKED' || MODE_CODES.includes(error.code) || LOCAL_CODES.includes(error.code) ||
       DEPLOY_CODES.includes(error.code) ? { code: error.code } : {}),
     ...(error.paths ? { paths: error.paths } : {}),
+    ...(error.marker ? { marker: error.marker } : {}),
     ...(error.dir ? { dir: error.dir } : {}),
     ...(error.sessionWrites ? { sessionWrites: error.sessionWrites, requestedPaths: error.requestedPaths, observedWrites: error.observedWrites } : {}) }));
   process.exitCode = 1;
