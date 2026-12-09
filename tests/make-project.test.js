@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gitBlobSha } from '../src/git-tree.js';
+import { addMarkerState } from '../src/make-marker-state.js';
 import { buildStatus, checkWriteMode, detectMode, differingPaths, lfsMatcher, linkedRepo, linkStorePath, parseMarker, readGithub,
   recordLinkedRepo, relationOf, requireWritableMode, statusExitCode, treeOf, workingFlat } from '../src/make-project.js';
 
@@ -180,6 +181,99 @@ describe('make status', () => {
     assert.equal(editorOnly.make.pendingCount, 1, 'an edit only the client VFS holds yet is still pending');
     assert.deepEqual(editorOnly.make.stalePendingPaths, []);
   });
+  describe('team marker copies', () => {
+    const MARKER_TEXT = JSON.stringify({ fileKey: KEY, repo: REPO, trunk: 'main' });
+    const bytes = Buffer.from(MARKER_TEXT);
+    const saved = flat({ 'src/App.tsx': 'a', '.figma-cli/project.json': MARKER_TEXT });
+    const report = ({ working = saved, markerBytes = bytes, vfs = bytes, vfsError, state, makeFlat = saved, treeSource } = {}) => {
+      const make = { ...makeSide({ saved: makeFlat, working, state }), markerBytes, ...(treeSource ? { treeSource } : {}) };
+      return addMarkerState(buildStatus({ fileKey: KEY, make, marker: parseMarker(markerBytes, KEY) }),
+        { make, vfsMarker: vfsError ? undefined : vfs, vfsMarkerError: vfsError, fileKey: KEY });
+    };
+
+    it('reports tab, sandbox and saved copies, and agree, with no attention when all three match', () => {
+      const result = report();
+      assert.equal(result.marker.agree, true);
+      assert.deepEqual(result.marker.tab, { present: true, bytes: bytes.length, sha256: result.marker.tab.sha256, blob: blob(MARKER_TEXT) });
+      assert.equal(result.marker.sandbox.blob, result.marker.saved.blob);
+      assert.equal(result.marker.saved.blob, blob(MARKER_TEXT));
+      assert.deepEqual(result.attention, []);
+      assert.equal(result.ok, true);
+      assert.deepEqual(result.make.unsavedPaths, []);
+      assert.doesNotMatch(JSON.stringify(result.marker), new RegExp(`${REPO}|trunk`), 'the marker is reported by size and hash, never content');
+    });
+
+    it('raises an attention line naming the open tab when only its copy is missing', () => {
+      const result = report({ vfs: null });
+      assert.equal(result.marker.agree, false);
+      assert.deepEqual(result.marker.tab, { present: false });
+            assert.match(result.attention.at(-1), /disagree: the open tab \(client VFS\) has no copy; the sandbox holds \d+ bytes.*The open tab is the copy that differs from Make's saved version/);
+      assert.equal(statusExitCode(result), 2);
+    });
+
+    it('names the sandbox, and lists unsaved paths by content, when its copy differs', () => {
+      const config = text => flat({ '.figma/make/site.json': text });
+      const result = report({ working: new Map([...flat({ 'src/App.tsx': 'b' }), ...config('y')]), markerBytes: null, makeFlat: new Map([...saved, ...config('x')]) });
+      assert.match(result.attention.at(-1), /the sandbox has no copy.*The sandbox is the copy that differs/);
+      assert.match(result.attention.at(-1), /Make holds 1 unsaved path\(s\) \["src\/App\.tsx"\]: a reload drops them/);
+      assert.deepEqual(result.make.unsavedPaths, ['.figma-cli/project.json', 'src/App.tsx'], 'by content, Make-managed config left out');
+    });
+
+    it('says stop and report when both copies differ from the saved version, or the saved version is unknown', () => {
+      const both = report({ vfs: Buffer.from('{"a":1}'), markerBytes: Buffer.from('{"b":2}'), working: new Map([...saved, ...flat({ 'src/App.tsx': 'b' })]) });
+      assert.match(both.attention.at(-1), /Both copies differ from Make's saved version.*Make holds 1 unsaved path\(s\) \["src\/App\.tsx"\] that a reload would drop; name them in the report\. Stop here and report this to a repo admin, with the hashes above/);
+      assert.doesNotMatch(both.attention.at(-1), /close the Make file/);
+      const unknown = report({ vfs: null, treeSource: 'sandbox-head' });
+      assert.deepEqual(unknown.marker.saved, { present: null });
+      assert.match(unknown.attention.at(-1), /the saved version is unknown.*cannot tell which copy is right\. No unsaved path was found by content\. Stop here and report this/);
+      const agreeing = report({ treeSource: 'sandbox-head' });
+      assert.equal(agreeing.marker.agree, true, 'an unknown saved copy leaves agreement to the tab and the sandbox');
+      assert.deepEqual(agreeing.attention, []);
+    });
+
+    it('flags a marker that both copies hold but the saved version does not, and an unreadable tab copy', () => {
+      const unsaved = report({ makeFlat: flat({ 'src/App.tsx': 'a' }) });
+      assert.equal(unsaved.marker.agree, false);
+      assert.match(unsaved.attention.at(-1), /is not what Make's saved version holds: the open tab and the sandbox agree.*the saved version has none\. It is an unsaved change\./);
+      const unreadable = report({ vfsError: 'Make is busy' });
+      assert.equal(unreadable.marker.agree, null);
+      assert.deepEqual(unreadable.marker.tab, { present: null, error: 'Make is busy' });
+      assert.match(unreadable.attention.at(-1), /copy of \.figma-cli\/project\.json could not be read: Make is busy/);
+    });
+
+    it('lists an edit only the open tab holds, but not a stale pending entry Make already saved', () => {
+      const listed = vfsBlob => {
+        const make = { ...makeSide({ saved, state: { pendingCount: 1, pendingPaths: ['src/App.tsx'] } }), markerBytes: bytes,
+          pendingVfsBlobs: new Map([['src/App.tsx', vfsBlob]]) };
+        return addMarkerState(buildStatus({ fileKey: KEY, make, marker: parseMarker(bytes, KEY) }), { make, vfsMarker: null, fileKey: KEY });
+      };
+      const stale = listed(blob('a'));
+      assert.deepEqual(stale.make.stalePendingPaths, ['src/App.tsx']);
+      assert.match(stale.attention.at(-1), /No unsaved path was found by content, so a reload should lose nothing\./);
+      assert.doesNotMatch(stale.attention.at(-1), /src\/App\.tsx/);
+      const editorOnly = listed(blob('b'));
+      assert.deepEqual(editorOnly.make.pendingPaths, ['src/App.tsx']);
+      assert.deepEqual(editorOnly.make.unsavedPaths, [], 'the sandbox has not seen the edit yet');
+      assert.match(editorOnly.attention.at(-1), /Make holds 1 unsaved path\(s\) \["src\/App\.tsx"\]: a reload drops them/);
+    });
+
+    it('lists a saved checkpoint addition Make still lists once the open tab has edited it', () => {
+      const withAddition = new Map([...saved, ...flat({ 'src/saved.ts': 'S' })]);
+      const listed = vfsBlob => {
+        const make = { ...makeSide({ saved: withAddition, state: { pendingCount: 1, pendingPaths: ['src/saved.ts'] } }), markerBytes: bytes,
+          headRef: 'ref: refs/heads/main', headFlat: saved, checkpoint: { activeRef: 'refs/heads/main', sourceCommit: sha('c') },
+          pendingVfsBlobs: new Map([['src/saved.ts', vfsBlob]]) };
+        return addMarkerState(buildStatus({ fileKey: KEY, make, marker: parseMarker(bytes, KEY) }), { make, vfsMarker: null, fileKey: KEY });
+      };
+      const edited = listed(blob('T'));
+      assert.deepEqual(edited.make.pendingPaths, ['src/saved.ts']);
+      assert.match(edited.attention.at(-1), /Make holds 1 unsaved path\(s\) \["src\/saved\.ts"\]: a reload drops them/);
+      const untouched = listed(blob('S'));
+      assert.deepEqual(untouched.make.stalePendingPaths, ['src/saved.ts']);
+      assert.match(untouched.attention.at(-1), /No unsaved path was found by content, so a reload should lose nothing\./);
+    });
+  });
+
   const C = flat({ 'src/App.tsx': 'c', '.figma-cli/project.json': 'm' });
   const reviewed = [{ sha: sha('d'), author: { login: 'dev' } }];
 

@@ -14,8 +14,8 @@ The lock keys on that record (`installedRelease`, `src/make-vendor-lock.js:22`):
 - Make verbs `write`, `delete`, `replace`, `create`, `import`, `remove` read
   Make's own VENDOR.json through the client VFS and refuse any path in the
   folder with `MAKE_VENDOR_LOCKED` before writing; an unreadable VENDOR.json
-  also refuses (`src/make-vendor-lock.js:36`, call sites `src/commands/make.js:134`,
-  `src/commands/make.js:247`).
+  also refuses (`src/make-vendor-lock.js:36`, call sites `src/commands/make.js:136`,
+  `src/commands/make.js:253`).
 - Team commits go through `commitLocal`, so `team save`, `sync`, `pr` and
   `start --save-first` refuse with `TEAM_VENDOR_EDITED` while the clone's files
   differ from the VENDOR.json file records (`src/make-team.js:496`). The
@@ -23,7 +23,7 @@ The lock keys on that record (`installedRelease`, `src/make-vendor-lock.js:22`):
   git-ignored files and untracked `.DS_Store` do not count; the check uses the
   git toplevel from the team context, also for deploy run from a subdirectory.
 - `make deploy` plan and apply refuse with `DEPLOY_VENDOR_EDITED` before reading
-  Make (`src/make-deploy.js:680`, `src/make-deploy.js:1028`).
+  Make (`src/make-deploy.js:705`, `src/make-deploy.js:1060`).
 
 Not locked: the AtomicAUI `release`, `add`/`upgrade` and `sync` commands, which
 call the client's internal writers; the kit that authors AtomicAUI, whose

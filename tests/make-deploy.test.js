@@ -135,6 +135,10 @@ class FakeMake {
     this.calls.push(['read', path]);
     return this.working.has(path) ? { exists: true, content: this.working.get(path).toString() } : { exists: false, content: null };
   }
+  async readSaved(paths) {
+    this.calls.push(['read-saved', ...paths]);
+    return new Map(paths.map(path => [path, this.saved.has(path) ? this.saved.get(path).toString() : null]));
+  }
   async idleState(paths) {
     this.calls.push(['idle']);
     if (this.installing) { this.land(); return { busy: true, offline: false, state: null, sha: {} }; }
@@ -1561,7 +1565,63 @@ describe('make deploy guards', () => {
   it('reports a stale client VFS without the marker as a Make-state problem, not solo', async t => {
     const s = setup(t);
     s.make.projectMarker = async () => null;
-    await refuses(deployPlan(s.make, s.opts, s.deps), 'DEPLOY_MAKE_STATE', /disagree/);
+    const error = await deployPlan(s.make, s.opts, s.deps).catch(cause => cause);
+    assert.equal(error.code, 'DEPLOY_MAKE_STATE');
+    assert.match(error.message, /disagree: the open tab \(client VFS\) has no copy; the sandbox holds \d+ bytes \(git hash [a-f0-9]{12}\); the saved version holds a copy identified by its git hash [a-f0-9]{12} \(the hash shows which copy differs\)\./);
+    assert.match(error.message, /The open tab is the copy that differs from Make's saved version, so this Make session is out of step\./);
+    assert.match(error.message, /No unsaved path was found by content/);
+    assert.match(error.message, /close the Make file, open it again, wait until it is idle and rerun figma-cli make deploy --file ExactKey\. Nothing was deployed\.$/);
+    assert.equal(error.marker.tab.present, false);
+    assert.equal(error.marker.sandbox.bytes, Buffer.byteLength(MARKER));
+    assert.equal(error.marker.sandbox.sha256, sha256(MARKER));
+    assert.equal(error.marker.saved.blob, gitBlobSha(Buffer.from(MARKER)));
+    assert.equal(error.marker.agree, false);
+    assert.doesNotMatch(JSON.stringify(error.marker) + error.message, new RegExp(REPO), 'sizes and hashes only, never marker content');
+    assert.deepEqual(s.make.writes, []);
+  });
+
+  it('names the sandbox as the differing copy, with the unsaved paths a reload would drop', async t => {
+    const s = setup(t);
+    s.make.projectMarker = async () => Buffer.from(MARKER);
+    s.make.working.delete(PROJECT_MARKER);
+    s.make.working.set('src/App.tsx', Buffer.from('export const App = () => "unsaved";\n'));
+    const error = await deployPlan(s.make, s.opts, s.deps).catch(cause => cause);
+    assert.equal(error.code, 'DEPLOY_MAKE_STATE');
+    assert.match(error.message, /the sandbox has no copy; the saved version holds a copy/);
+    assert.match(error.message, /The sandbox is the copy that differs from Make's saved version/);
+    assert.match(error.message, /Make holds 1 unsaved path\(s\) \["src\/App\.tsx"\]: a reload drops them, so bring them into main first/);
+    assert.equal(error.marker.sandbox.present, false);
+    assert.equal(error.marker.tab.present, true);
+    assert.deepEqual(s.make.writes, []);
+  });
+
+  it('tells nobody to run make mode when both copies differ from the saved version, only to stop and report', async t => {
+    const s = setup(t);
+    s.make.working.set(PROJECT_MARKER, Buffer.from(markerContent(KEY, 'owner/other')));
+    s.make.projectMarker = async () => Buffer.from(markerContent(KEY, 'owner/third'));
+    s.make.working.set('src/App.tsx', Buffer.from('export const App = () => "unsaved";\n'));
+    const error = await deployPlan(s.make, s.opts, s.deps).catch(cause => cause);
+    assert.equal(error.code, 'DEPLOY_MAKE_STATE');
+    assert.match(error.message, /Both copies differ from Make's saved version/);
+    assert.match(error.message, /Make holds 1 unsaved path\(s\) \["src\/App\.tsx"\] that a reload would drop; name them in the report\. Stop here/);
+    assert.match(error.message, /Stop here and report this to a repo admin, with the hashes above; do not reload, retry or change the mode\. Nothing was deployed\.$/);
+    assert.doesNotMatch(error.message, /close the Make file|rerun|run figma-cli make mode/);
+    assert.equal(error.marker.tab.bytes, Buffer.byteLength(markerContent(KEY, 'owner/third')));
+    assert.deepEqual(s.make.writes, []);
+  });
+
+  it('asks to stop and report when Make has no saved version to tell which copy is right', async t => {
+    const s = setup(t);
+    s.make.hasBaseline = false;
+    s.make.projectMarker = async () => null;
+    s.make.working.set('src/App.tsx', Buffer.from('export const App = () => "unsaved";\n'));
+    const error = await deployPlan(s.make, s.opts, s.deps).catch(cause => cause);
+    assert.equal(error.code, 'DEPLOY_MAKE_STATE');
+    assert.match(error.message, /the saved version is unknown \(Make has no saved version to compare with\)/);
+    assert.match(error.message, /cannot tell which copy is right\. Make holds 1 unsaved path\(s\) \["src\/App\.tsx"\] that a reload would drop; name them in the report\. Stop here and report this/);
+    assert.doesNotMatch(error.message, /close the Make file/);
+    assert.equal(error.marker.saved.present, null);
+    assert.equal(error.marker.agree, false);
     assert.deepEqual(s.make.writes, []);
   });
 
@@ -3503,6 +3563,180 @@ describe('make deploy batched writes', () => {
   });
 });
 
+
+describe('make deploy: Make changed its own dependency files', () => {
+  const withVite = range => ({ ...PKG, devDependencies: { vite: range, typescript: '5.9.2' } });
+  const files = { ...BASE, 'package.json': withVite('^8.0.5') };
+  const viteBump = s => s.make.working.set('package.json', Buffer.from(text(withVite('~8.1.7'))));
+
+  it('names the changed dependency lines and the next step when only package.json is unsaved', async t => {
+    const s = setup(t, { files });
+    viteBump(s);
+    const error = await deployPlan(s.make, s.opts, s.deps).catch(cause => cause);
+    assert.equal(error.code, 'DEPLOY_MAKE_AHEAD');
+    assert.match(error.message, /^Make lists 1 unsaved change\(s\) \["package\.json"\]\. Only dependency files differ, so Make changed this itself/);
+    assert.match(error.message, /package\.json vite \^8\.0\.5 -> ~8\.1\.7\. Bring it into main through a pull request, then use the reviewed override: figma-cli make deploy --file ExactKey --override-make\. Nothing was deployed\.$/);
+    assert.doesNotMatch(error.message, /typescript/, 'only the lines that changed');
+    assert.deepEqual(s.make.writes, []);
+  });
+
+  it('also names a lockfile Make regenerated, which Make never lists', async t => {
+    const s = setup(t, { files });
+    viteBump(s);
+    s.make.working.set('pnpm-lock.yaml', Buffer.from('lockfileVersion: 9.0\n# regenerated\n'));
+    const error = await deployPlan(s.make, s.opts, s.deps).catch(cause => cause);
+    assert.equal(error.code, 'DEPLOY_MAKE_AHEAD');
+    assert.match(error.message, /package\.json vite \^8\.0\.5 -> ~8\.1\.7; pnpm-lock\.yaml \(regenerated by Make's install\)\./);
+  });
+
+  it('keeps today\'s refusal when any other path is unsaved too', async t => {
+    const s = setup(t, { files });
+    viteBump(s);
+    s.make.working.set('src/App.tsx', Buffer.from('export const App = () => "mine";\n'));
+    const error = await deployPlan(s.make, s.opts, s.deps).catch(cause => cause);
+    assert.equal(error.code, 'DEPLOY_MAKE_AHEAD');
+    assert.equal(error.message, 'Make lists 2 unsaved change(s) ["package.json","src/App.tsx"]. Nothing was deployed.');
+  });
+
+  it('keeps today\'s refusal for an unlisted non-dependency edit next to a listed package.json', async t => {
+    const s = setup(t, { files });
+    viteBump(s);
+    s.make.working.set('.hidden/notes.txt', Buffer.from('made in Make\n'));
+    const error = await deployPlan(s.make, s.opts, s.deps).catch(cause => cause);
+    assert.equal(error.code, 'DEPLOY_MAKE_AHEAD');
+    assert.equal(error.message, 'Make lists 1 unsaved change(s) ["package.json"]. Nothing was deployed.');
+  });
+
+  it('adds the lines to the unlisted-edit refusal too, and changes no decision', async t => {
+    const s = setup(t, { files });
+    s.make.pending = () => [];
+    viteBump(s);
+    const error = await deployPlan(s.make, s.opts, s.deps).catch(cause => cause);
+    assert.equal(error.code, 'DEPLOY_MAKE_AHEAD');
+    assert.match(error.message, /^Make's working copy has unsaved edits in \["package\.json"\]\. Only dependency files differ.*vite \^8\.0\.5 -> ~8\.1\.7/);
+    // Nothing else changed: the same status without it plans.
+    const clean = setup(t, { files });
+    await deployPlan(clean.make, clean.opts, clean.deps).catch(cause => assert.notEqual(cause.code, 'DEPLOY_MAKE_AHEAD'));
+  });
+
+  it('does not blame Make for a package.json changed outside its dependency lines, nor for one it cannot read', async t => {
+    const someone = 'Make lists 1 unsaved change(s) ["package.json"]. package.json differs outside its dependency lines, so it is ' +
+      'someone\'s edit, not Make\'s own install: bring it into main through review. Nothing was deployed.';
+    const scripts = setup(t, { files });
+    scripts.make.working.set('package.json', Buffer.from(text({ ...withVite('^8.0.5'), scripts: { build: 'vite build --mode x' } })));
+    const edited = await deployPlan(scripts.make, scripts.opts, scripts.deps).catch(cause => cause);
+    assert.equal(edited.code, 'DEPLOY_MAKE_AHEAD');
+    assert.equal(edited.message, someone);
+    const both = setup(t, { files });
+    both.make.working.set('package.json', Buffer.from(text({ ...withVite('~8.1.7'), scripts: { build: 'vite build --mode x' } })));
+    const mixed = await deployPlan(both.make, both.opts, both.deps).catch(cause => cause);
+    assert.equal(mixed.message, someone, 'a dependency bump next to a scripts edit is still someone\'s edit');
+    const broken = setup(t, { files });
+    viteBump(broken);
+    broken.make.readSaved = async () => { throw new Error('Make is busy'); };
+    const unread = await deployPlan(broken.make, broken.opts, broken.deps).catch(cause => cause);
+    assert.equal(unread.code, 'DEPLOY_MAKE_AHEAD');
+    assert.equal(unread.message, 'Make lists 1 unsaved change(s) ["package.json"]. Nothing was deployed.');
+  });
+
+  it('adds no note for a listed package.json that holds no change once parsed', async t => {
+    const plain = 'Make lists 1 unsaved change(s) ["package.json"]. Nothing was deployed.';
+    const stale = setup(t, { files });
+    stale.make.pending = () => ['package.json'];
+    const listed = await deployPlan(stale.make, stale.opts, stale.deps).catch(cause => cause);
+    assert.equal(listed.code, 'DEPLOY_MAKE_AHEAD');
+    assert.equal(listed.message, plain, 'Make still lists it, but its content equals the saved one');
+    const reformatted = setup(t, { files });
+    reformatted.make.working.set('package.json', Buffer.from(JSON.stringify(withVite('^8.0.5'))));
+    const formatting = await deployPlan(reformatted.make, reformatted.opts, reformatted.deps).catch(cause => cause);
+    assert.equal(formatting.code, 'DEPLOY_MAKE_AHEAD');
+    assert.equal(formatting.message, plain, 'whitespace alone is nobody\'s dependency change and nobody\'s edit');
+  });
+
+  // Make keeps listing saved checkpoint additions after a restart (#62).
+  const checkpointed = t => {
+    const s = setup(t, { files: { ...files, 'src/saved.ts': 'saved\n' } });
+    s.make.checkpointMode = true;
+    s.make.checkpointSource = s.make.head = 'c'.repeat(40);
+    s.make.sandbox.delete('src/saved.ts');
+    return s;
+  };
+
+  it('names the lines when Make still lists a saved checkpoint addition next to its package.json', async t => {
+    const s = checkpointed(t);
+    viteBump(s);
+    assert.deepEqual(s.make.pending(), ['package.json', 'src/saved.ts']);
+    const error = await deployPlan(s.make, s.opts, s.deps).catch(cause => cause);
+    assert.equal(error.code, 'DEPLOY_MAKE_AHEAD');
+    assert.deepEqual(error.paths, ['package.json']);
+    assert.match(error.message, /Only dependency files differ, so Make changed this itself.*package\.json vite \^8\.0\.5 -> ~8\.1\.7\./);
+    assert.deepEqual(s.make.writes, []);
+  });
+
+  it('does not list a saved checkpoint addition as unsaved in the marker refusal', async t => {
+    const s = checkpointed(t);
+    s.make.projectMarker = async () => null;
+    assert.deepEqual(s.make.pending(), ['src/saved.ts']);
+    const error = await deployPlan(s.make, s.opts, s.deps).catch(cause => cause);
+    assert.equal(error.code, 'DEPLOY_MAKE_STATE');
+    assert.match(error.message, /No unsaved path was found by content, so a reload should lose nothing\./);
+    assert.doesNotMatch(error.message, /src\/saved\.ts/);
+  });
+
+  // Make saved its own change (an AI turn or a server-side checkpoint), so
+  // nothing is unsaved but its saved tree is ahead of the last deploy.
+  const deployedThenSaved = async (t, edits) => {
+    const s = setup(t, { files });
+    landChange(s);
+    const plan = await deployPlan(s.make, s.opts, s.deps);
+    await deployApply(s.make, { ...s.opts, planPath: plan.planPath }, s.deps);
+    edits(s);
+    s.make.commitVersion();
+    landChange(s, { 'src/main.tsx': 'changed\n' });
+    const writes = s.make.writes.length;
+    const error = await deployPlan(s.make, s.opts, s.deps).catch(cause => cause);
+    assert.equal(s.make.writes.length, writes);
+    return error;
+  };
+
+  it('names the lines from the last deploy when Make saved its own dependency change', async t => {
+    const error = await deployedThenSaved(t, s => {
+      viteBump(s);
+      s.make.working.set('pnpm-lock.yaml', Buffer.from('lockfileVersion: 9.0\n# regenerated\n'));
+      s.make.clientWrote.add('pnpm-lock.yaml');
+    });
+    assert.equal(error.code, 'DEPLOY_MAKE_AHEAD');
+    assert.deepEqual(error.paths, ['package.json', 'pnpm-lock.yaml']);
+    assert.match(error.message, /^Make was edited outside deploys since make-deploy\/0: 2 path\(s\) differ from what was deployed \["package\.json","pnpm-lock\.yaml"\]\. Deploy refuses to overwrite them \(make-ahead\)\. Only dependency files differ, so Make changed this itself/);
+    assert.match(error.message, /package\.json vite \^8\.0\.5 -> ~8\.1\.7; pnpm-lock\.yaml \(regenerated by Make's install\)\. Bring it into main through a pull request, then use the reviewed override: figma-cli make deploy --file ExactKey --override-make\.$/);
+    assert.doesNotMatch(error.message, /make rescue|typescript/);
+  });
+
+  it('keeps the rescue advice when Make saved another edit next to its dependency change', async t => {
+    const error = await deployedThenSaved(t, s => {
+      viteBump(s);
+      s.make.working.set('src/App.tsx', Buffer.from('an edit made in Make\n'));
+    });
+    assert.equal(error.code, 'DEPLOY_MAKE_AHEAD');
+    assert.match(error.message, /\["package\.json","src\/App\.tsx"\]\. Deploy refuses to overwrite them \(make-ahead\)\. Bring them into main first with the coming make rescue step, then deploy\.$/);
+    assert.doesNotMatch(error.message, /Only dependency files differ|vite/);
+  });
+
+  it('keeps the rescue advice and names someone\'s edit when a saved package.json changed outside its dependency lines', async t => {
+    const error = await deployedThenSaved(t, s => {
+      s.make.working.set('package.json', Buffer.from(text({ ...withVite('^8.0.5'), scripts: { build: 'vite build --mode x' } })));
+    });
+    assert.equal(error.code, 'DEPLOY_MAKE_AHEAD');
+    assert.match(error.message, /\(make-ahead\)\. Bring them into main first with the coming make rescue step, then deploy\. package\.json differs outside its dependency lines, so it is someone's edit, not Make's own install: bring it into main through review\.$/);
+    assert.doesNotMatch(error.message, /Make changed this itself|--override-make/);
+  });
+
+  it('keeps only the rescue advice when a saved package.json differs from the last deploy in formatting alone', async t => {
+    const error = await deployedThenSaved(t, s => s.make.working.set('package.json', Buffer.from(JSON.stringify(withVite('^8.0.5')))));
+    assert.equal(error.code, 'DEPLOY_MAKE_AHEAD');
+    assert.match(error.message, /\["package\.json"\]\. Deploy refuses to overwrite them \(make-ahead\)\. Bring them into main first with the coming make rescue step, then deploy\.$/);
+  });
+});
 
 it('readiness ignores only Make-managed unsaved config', () => {
   const entry = blob => ({ mode: '100644', blob });

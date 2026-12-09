@@ -6,11 +6,11 @@ date: 2026-10-14
 
 # Running a team-mode Make project locally
 
-In team mode GitHub `main` is the source of truth ([status.md](status.md)), so people run the app from a local clone. `make clone`, `make install`, `make pull` and `make dev` live in `src/make-local.js`, wired up in `src/commands/make.js:381`. None of them writes to Make or GitHub; they shell out to the caller's own `gh` and `git`, and figma-cli stores no tokens.
+In team mode GitHub `main` is the source of truth ([status.md](status.md)), so people run the app from a local clone. `make clone`, `make install`, `make pull` and `make dev` live in `src/make-local.js`, wired up in `src/commands/make.js:389`. None of them writes to Make or GitHub; they shell out to the caller's own `gh` and `git`, and figma-cli stores no tokens.
 
 ## Repo resolution
 
-`resolveCloneRepo` (`src/make-local.js:20`) takes an explicit `owner/repo`, or with `--file` the repo named by the team marker. The command reads the marker through `client.projectMarker()` (`src/commands/make.js:400`), the same client VFS read the write gate uses, and parses it with `parseMarker` (`src/make-project.js:29`). No marker, a marker for another file, an invalid marker or a non-`main` trunk refuses with `MAKE_CLONE_NO_REPO`.
+`resolveCloneRepo` (`src/make-local.js:20`) takes an explicit `owner/repo`, or with `--file` the repo named by the team marker. The command reads the marker through `client.projectMarker()` (`src/commands/make.js:408`), the same client VFS read the write gate uses, and parses it with `parseMarker` (`src/make-project.js:29`). No marker, a marker for another file, an invalid marker or a non-`main` trunk refuses with `MAKE_CLONE_NO_REPO`.
 
 ## Always main
 

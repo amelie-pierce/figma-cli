@@ -21,7 +21,7 @@ Updated 2026-10-24: current async client-VFS lookup and text-entry validation; s
 
 Make reports `codeFileChanges.isGitSourceOfTruth` through direct React provider props. The bounded scan rejects absent or conflicting providers instead of traversing unrelated app graphs (`src/make-persistence.js:21`, `src/make-persistence.js:51`). A live read-only check reported AtomicAUI 6.0 as snapshot mode. Hinge reported git mode without a saved baseline; its earlier `unknown` result came from exhausting the old deep-object scan.
 
-The original `replace`, `create`, `import`, and `remove` commands write only the open session's sandbox and require `--session-only` (`src/commands/make.js:41`, `src/make-client.js:845`, `src/make-client.js:945`, `src/make-client.js:979`). A bridge read-back does not save a version. In older snapshot-mode Make, bridge writes did not update the client tree/editor; git-mode Make may receive `fswatch` updates. Neither is persistence proof. See [filesystem-bridge.md](filesystem-bridge.md).
+The original `replace`, `create`, `import`, and `remove` commands write only the open session's sandbox and require `--session-only` (`src/commands/make.js:42`, `src/make-client.js:845`, `src/make-client.js:945`, `src/make-client.js:979`). A bridge read-back does not save a version. In older snapshot-mode Make, bridge writes did not update the client tree/editor; git-mode Make may receive `fswatch` updates. Neither is persistence proof. See [filesystem-bridge.md](filesystem-bridge.md).
 
 ## Durable git-mode path
 

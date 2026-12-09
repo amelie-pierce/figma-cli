@@ -1,7 +1,7 @@
 ---
 title: Make project status, tree SHAs and solo/team mode
 description: How make status hashes a Make project as git does, detects solo/team mode, compares with GitHub main, and how the write gate uses the mode.
-date: 2026-10-14
+date: 2026-12-09
 ---
 
 # Make project status and solo/team mode
@@ -38,6 +38,10 @@ The committed marker `.figma-cli/project.json` (`{fileKey, repo, trunk?}`) in Ma
 Only `make mode team|solo` adds or removes the marker; every other write refuses that path (Updated 2026-10-14, see [mode.md](mode.md)).
 
 The Make page exposes no readable GitHub link: a read-only prop scan of Hinge found only `enableConnections: true` (2026-10-14). So `make status --repo` records the file key → repo link locally in `~/.figma-cli/make-repos.json` once the repo reads (never in the repo or in Make), and the write gate reads that record when the write has no `--repo`. Without a record or a marker a write is solo and prints a note that team mode is detected only through the marker or a prior `make status --repo`. The gate reads the marker through the client VFS before any write, session-only writes included (`checkWriteMode` in `src/make-project.js`).
+
+## Marker copies (Updated 2026-12-09)
+
+Make keeps three copies of the marker: the open tab's own store (client VFS), the sandbox working copy and the saved version. The status command reads the tab's copy with one extra read (`projectMarker`, `src/make-client.js:2151`), the sandbox's from the inventory (`markerBytes`, `src/make-client.js:2113`) and the saved one from the saved tree's flat map, and reports `marker: { tab, sandbox, saved, agree }` (sizes and git hashes, never content) plus `make.unsavedPaths` by content (`addMarkerState`, `src/make-marker-state.js:99`; the unsaved computation is `unsavedEdits`, shared with deploy, `src/make-unsaved.js:17`). `make.unsavedPaths` leaves out an edit only the open tab holds so far; that one is in `make.pendingPaths`, and the attention line lists both (`unsavedPaths`, `src/make-unsaved.js:27`, drops listed entries proven saved: with the tab's content read, only stale ones, so a checkpoint addition the tab has edited stays listed). An attention line names the differing copy, as the deploy refusal does ([deploy.md](deploy.md), Guards and base). The mode in the result still comes from the sandbox copy (`src/commands/make.js:230`), while the write gate takes it from the tab's copy (`checkWriteMode`, `src/make-project.js:138`), so a stale tab can read as solo to the gate while status says team (inference from code, `UNVERIFIED` live). The tab read is best effort: if it fails, status still completes and says the copy could not be read. Tests: `tests/make-project.test.js` ("team marker copies").
 
 ## GitHub side
 

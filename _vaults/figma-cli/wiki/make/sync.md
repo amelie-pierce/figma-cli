@@ -11,7 +11,7 @@ Updated 2026-11-03: unbound packages for component-only scope; see "Unbound pack
 `make export-delta` exports additions, edits and deletions from a clean saved
 Make version relative to an external VENDOR.json baseline. Its full vendor
 paths are accepted by workspace `atomic-cli intake-make-delta --from`; generated
-tokens and sync metadata are excluded (`src/commands/make.js:206`,
+tokens and sync metadata are excluded (`src/commands/make.js:208`,
 `src/make-sync.js:257`). A required `--candidate-dir` of workspace copies marks
 every exported file whose workspace copy also differs from the baseline as a
 conflict for intake. The workspace path mapping is defined by
@@ -34,7 +34,7 @@ conflicts and a plan digest. Apply reloads and recomputes the entire plan before
 durable writes, exact-path save and final drift; unresolved conflicts and
 out-of-scope drift refuse
 apply (`src/make-sync.js:92`, `src/make-sync.js:142`, `src/make-sync.js:245`,
-`src/make-sync.js:294`, `src/commands/make.js:224`). `override-workspace` is a
+`src/make-sync.js:294`, `src/commands/make.js:226`). `override-workspace` is a
 review handoff, so Make apply waits for a new committed candidate. `make sync`
 refuses `make-to-workspace`; Make changes enter through export-delta,
 intake-make-delta and a reviewed workspace PR. Apply writes the exact
@@ -45,7 +45,7 @@ version/pending state at each boundary, then validates
 `generated.manifest.json` when present (`src/make-client.js:672`,
 `src/make-client.js:735`, `src/make-drift.js:91`). A post-save drift match is
 working-copy proof; fresh-sandbox reload is still required for persisted-state
-proof (`src/commands/make.js:224`, `src/make-client.js:735`).
+proof (`src/commands/make.js:226`, `src/make-client.js:735`).
 
 Tests: `tests/make-sync.test.js` and `tests/make-drift.test.js`.
 

@@ -3,6 +3,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { requireGitMode } from './make-durable.js';
+import { markerDisagreement, markerViews } from './make-marker-state.js';
+import { unsavedPaths } from './make-unsaved.js';
 import { differingPaths, forgetLinkedRepo, ghRunner, isMakeManaged, linkedRepo, parseMarker, PROJECT_MARKER, recordLinkedRepo, repoName } from './make-project.js';
 
 // `make mode team|solo`: the only path that adds or removes the team-mode
@@ -38,7 +40,8 @@ export function planModeChange({ action, fileKey, repo, status, vfsMarker, first
   if (!['team', 'solo'].includes(action)) fail('Mode must be team or solo.');
   const sandboxMarker = status.markerBytes ?? null;
   if ((vfsMarker == null) !== (sandboxMarker == null) || (vfsMarker && !Buffer.from(vfsMarker).equals(Buffer.from(sandboxMarker)))) {
-    fail(`Make client VFS and sandbox disagree on ${PROJECT_MARKER}; nothing was changed.`);
+    const views = markerViews(vfsMarker, sandboxMarker, status);
+    fail(`${markerDisagreement(views, { unsaved: unsavedPaths(status), rerun: `the same figma-cli make mode ${action} command` })} Nothing was changed.`);
   }
   const state = requireGitMode(status.persistence, { firstVersion });
   if (state.pendingPaths?.length) {

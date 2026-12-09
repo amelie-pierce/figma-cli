@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -135,7 +136,8 @@ test('team mode refusals change nothing', async t => {
     ['a marker for another repo', status({ makeFlat: withMarker, markerBytes: Buffer.from(markerContent('ExactKey', 'owner/else')) }),
       [Buffer.from(markerContent('ExactKey', 'owner/else'))], /already names owner\/else/, 'MAKE_MODE_MISMATCH'],
     ['an unreadable marker', status({ makeFlat: withMarker, markerBytes: Buffer.from('{') }), [Buffer.from('{')], /not valid UTF-8 JSON/, 'MAKE_MARKER_INVALID'],
-    ['VFS and sandbox disagreeing', status({ markerBytes: null }), [marker], /disagree/, undefined],
+    ['VFS and sandbox disagreeing', status({ markerBytes: null }), [marker],
+      /disagree: the open tab \(client VFS\) holds \d+ bytes \(git hash [a-f0-9]{12}\); the sandbox has no copy; the saved version has none\. The open tab is the copy that differs from Make's saved version.*rerun the same figma-cli make mode team command\. Nothing was changed\.$/, undefined],
   ];
   for (const [name, before, vfs, message, code] of cases) {
     const { client, calls } = fakeClient({ statuses: [before], vfs });
@@ -307,7 +309,8 @@ async function cli(t, args, markerBytes) {
     for (const [command, values] of defaults) for (const key of Object.keys(command.opts())) command.setOptionValue(key, values[key]);
     await program.parseAsync(['node', 'figma-cli', 'make', ...args.map(arg => arg === '<source>' ? source : arg === '<manifest>' ? join(home, 'manifest.json') : arg),
       '--file', 'ExactKey'], { from: 'node' });
-    return { exitCode: process.exitCode, touched, code: stderr.length ? JSON.parse(stderr.at(-1)).code : null };
+    const error = stderr.length ? JSON.parse(stderr.at(-1)) : null;
+    return { exitCode: process.exitCode, touched, code: error?.code ?? null, error };
   } finally {
     Object.assign(proto, original);
     console.error = kept.error;
@@ -334,6 +337,20 @@ test('every plain write command refuses the marker path, even in solo mode', asy
     assert.equal(result.code, 'MAKE_MARKER_RESERVED', name);
     assert.deepEqual(result.touched, [], name);
   }
+});
+
+test('make deploy prints the marker copies with its refusal, by size and hash only', async t => {
+  const clone = temp(t);
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: clone }).status, 0);
+  // The stubbed sandbox status has no marker while the open tab has one.
+  const result = await cli(t, ['deploy', '--dir', clone], marker);
+  assert.equal(result.exitCode, 1);
+  assert.equal(result.code, 'DEPLOY_MAKE_STATE');
+  const gitBlob = createHash('sha1').update(`blob ${marker.length}\0`).update(marker).digest('hex');
+  assert.deepEqual(result.error.marker, { tab: { present: true, bytes: marker.length, sha256: sha256(marker), blob: gitBlob },
+    sandbox: { present: false }, saved: { present: null }, agree: false });
+  assert.doesNotMatch(JSON.stringify(result.error), /owner\/proto/, 'never the marker content');
+  assert.deepEqual(result.touched, ['projectStatus']);
 });
 
 test('team mode still refuses every other write; only make mode reaches Make', async t => {

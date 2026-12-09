@@ -333,6 +333,30 @@ GitHub. It reports:
   - Without a saved version, the sandbox HEAD's tree is used (`treeSource:
     "sandbox-head"`). An unreadable sandbox `.git` fails the status (exit 1).
   - The newest AI-turn version, since an AI turn saves every pending edit.
+  - `unsavedPaths`: the paths the working copy holds unsaved **by content** (the
+    computation `make deploy` uses: Make-managed `.figma/make/` config and
+    never-read paths left out). Unlike Make's own list it shows dot-folder paths
+    and lockfiles, but not an edit only the open tab holds so far (that one is in
+    `pendingPaths`). A tab reload drops both: check `pendingPaths` and
+    `unsavedPaths` together; the marker attention line lists both.
+- **Marker copies**, `marker: { tab, sandbox, saved, agree }`: Make keeps three
+  copies of `.figma-cli/project.json`: the open tab's own file store (`tab`, the
+  client VFS), the sandbox's working copy (`sandbox`) and the saved version
+  (`saved`). Each of `tab` and `sandbox` is `{ present: false }` or `{ present:
+  true, bytes, sha256, blob }`; `saved` is `{ present, blob }`, identified by its
+  git hash only (the saved tree records no size), or `{ present:
+  null }` when Make has no saved version to compare with (an unreadable tab copy is
+  `{ present: null, error }` and an `attention` item; the status still completes).
+  `blob` is the git hash, comparable across all three.
+  Sizes and hashes only: the marker's content is never printed. `agree` is `true`
+  when the tab and the sandbox hold the same bytes and so does the saved version
+  (when known), `false` otherwise, `null` when a copy is unknown. When the tab and the
+  sandbox disagree, an `attention` item names the copy that differs from the saved
+  version, lists the unsaved paths a reload would drop and gives the next step: stop
+  and report when both differ or the saved version is unknown (`make mode` has the
+  same check and refuses too). When both agree with each other but not with the
+  saved version, the marker is an unsaved change and `attention` says so. Read-only:
+  one extra read of the tab's file store, nothing written to Make.
 - **Mode**, from the committed `.figma-cli/project.json` in Make's working copy
   (`{"fileKey", "repo", "trunk"?}`):
   - `team`: the marker names this file;
@@ -534,9 +558,22 @@ from what Make holds.
 run ID, PID and private log path after the child acknowledges startup. The child
 writes progress and its final JSON to that log. Startup failure is recorded and
 the child is stopped before the lock is released.
-`make deploy status --file KEY` reports the runner as running, finished, failed,
-or died alongside receipt progress. Apply, verify, resume and abort take a local
-writer lock for the exact Make file key before connecting. A second writer refuses.
+`make deploy status --file KEY` reports the runner as running (alive), finished,
+failed, or died alongside receipt progress. A dead runner reads `died, not alive:
+lease expired` with the time it was observed (never `exit pending`), and the
+`expected finish` line is left out whenever the writer cannot finish: a runner
+that is not alive or, with no runner record, a lease that is not live (`eta` is
+`null` in `--json`). A `lease` line, read-only and present even with `runner: none`,
+says `lease live until T (run X)`, `lease expired at T (run X)` (without the time
+once an earlier status read or refusal fenced it) or `no lease`; `--json` carries it as
+`lease {state, runId, leaseUntil}`, never the owner token. `DEPLOY_WRITER_LOCKED`
+names the holder (run ID, PID when a runner record has one, lease end) and says a
+live writer renews its lease every 30 s, so the next step is to check status and
+wait. `DEPLOY_STALE_LOCK` says the lease expired (with the time, unless an earlier
+status read or refusal already fenced the lease) and gives one next step: run
+`--resume <receipt> --clear-stale-lock` once; a plain retry gets the same error.
+Apply, verify, resume and abort take a local writer lock for the exact Make file
+key before connecting. A second writer refuses.
 After a crash, inspect status and retry the intended operation with
 `--clear-stale-lock`; this clears only an expired writer lease. A running deploy
 renews its two-minute lease on a separate thread, including during synchronous
@@ -581,6 +618,16 @@ Normal deploy guards, each refusing with nothing written:
 - the Make file is in team mode (`DEPLOY_SOLO`: a solo file has nothing to deploy
   from; `DEPLOY_NOT_TEAM`: ambiguous or invalid marker) and the clone's origin is
   the marker's repo (`DEPLOY_REPO_MISMATCH`);
+- the open tab's and the sandbox's copies of `.figma-cli/project.json` agree
+  (`DEPLOY_MAKE_STATE`, checked before the team-mode guard above;
+  `--override-make` has no way past it). The refusal names the copy that differs
+  from the saved version, the tab's and the sandbox's size and every copy's git
+  hash (the saved copy is identified by its hash only; never content), the
+  unsaved paths a reload would drop and the next step: reload the Make file when
+  exactly one copy differs, or stop and report when both differ or the saved
+  version is unknown. The JSON error's `marker` field (`error.marker`) carries
+  the same `{ tab, sandbox, saved, agree }` as `make status`; `make mode` refuses
+  with the same text (no code, "Nothing was changed");
 - your `gh` login has `admin` on the repo (`DEPLOY_NOT_ADMIN`, GET requests only);
 - the clone is on `main` (`DEPLOY_NOT_MAIN`), clean (`DEPLOY_DIRTY`), and after a
   fetch `HEAD` equals `origin/main` (`DEPLOY_NOT_CURRENT`); that commit came from a
@@ -597,10 +644,23 @@ Normal deploy guards, each refusing with nothing written:
   matches the saved blob, HEAD points to `refs/heads/main` at `sourceCommit`,
   and the saved commit has valid `Figma-Checkpoint-Metadata`. Missing metadata,
   changed content and unrelated pending paths refuse the deploy
-  (`DEPLOY_MAKE_BUSY`, `DEPLOY_MAKE_STATE`, `DEPLOY_CHECKPOINT_METADATA`, `DEPLOY_MAKE_AHEAD`);
+  (`DEPLOY_MAKE_BUSY`, `DEPLOY_MAKE_STATE`, `DEPLOY_CHECKPOINT_METADATA`, `DEPLOY_MAKE_AHEAD`).
+  When every unsaved path is `package.json` or a lockfile and `package.json`
+  changed in its dependency lines alone, the `DEPLOY_MAKE_AHEAD` message adds the
+  changed lines (`vite ^8.0.5 -> ~8.1.7`; lockfiles are only named) and says Make
+  changed it itself: bring it into `main` through a pull request, then use the
+  reviewed override. A `package.json` that differs outside its dependency lines
+  is someone's edit, and the message says so; one that cannot be read, one with
+  no change once parsed (a stale listing or a formatting-only rewrite), or any
+  other unsaved path keeps the plain message. The decision is the same;
 - Make's saved tree equals the tree of the newest `make-deploy/<n>` tag's
   commit (`DEPLOY_MAKE_AHEAD`: Make was edited outside deploys; bring the edits
-  into `main` first with the coming `make rescue` step). A tag receipt naming a
+  into `main` first with the coming `make rescue` step). When every path that
+  differs is `package.json` or a lockfile (Make saved its own dependency change,
+  through an AI turn or a checkpoint save), the same rule compares the tag's
+  `package.json` with Make's saved one: dependency lines alone give the changed
+  lines and the next step above (bring it into `main`, then the reviewed
+  override) in place of the rescue advice. A tag receipt naming a
   different `mainTree` is refused (`DEPLOY_MAKE_STATE`). The first deploy's base is
   Make's saved tree. No earlier deploy of the file may be unfinished
   (`DEPLOY_UNFINISHED` names the recovery command).
