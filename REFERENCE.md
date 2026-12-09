@@ -571,8 +571,9 @@ names the holder (run ID, PID when a runner record has one, lease end) and says 
 live writer renews its lease every 30 s, so the next step is to check status and
 wait. `DEPLOY_STALE_LOCK` says the lease expired (with the time, unless an earlier
 status read or refusal already fenced the lease) and gives one next step: run
-`--resume <receipt> --clear-stale-lock` once; a plain retry gets the same error. Apply, verify, resume and abort take a local
-writer lock for the exact Make file key before connecting. A second writer refuses.
+`--resume <receipt> --clear-stale-lock` once; a plain retry gets the same error.
+Apply, verify, resume and abort take a local writer lock for the exact Make file
+key before connecting. A second writer refuses.
 After a crash, inspect status and retry the intended operation with
 `--clear-stale-lock`; this clears only an expired writer lease. A running deploy
 renews its two-minute lease on a separate thread, including during synchronous
