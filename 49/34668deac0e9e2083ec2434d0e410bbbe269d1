@@ -1,0 +1,19 @@
+REFERENCE.md
+  s_a19ce653c0ed76::t_c449aa1790e249 574-576
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4934668deac0e9e2083ec2434d0e410bbbe269d1",
+  "prompts": {},
+  "sessions": {
+    "s_a19ce653c0ed76": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c9faef47-ee0a-4dee-80c7-fd71159187d2",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    }
+  }
+}
