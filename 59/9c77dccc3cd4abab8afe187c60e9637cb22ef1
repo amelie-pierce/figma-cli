@@ -1,0 +1,24 @@
+_vaults/figma-cli/wiki/make/file-tree.md
+  h_eb882fdf9e0ce8 1-32
+_vaults/figma-cli/wiki/make/index.md
+  h_eb882fdf9e0ce8 5
+src/make-client.js
+  h_eb882fdf9e0ce8 259
+src/make-tree.js
+  h_eb882fdf9e0ce8 118-122
+tests/make-client.test.js
+  h_eb882fdf9e0ce8 164,170
+tests/make-tree.test.js
+  h_eb882fdf9e0ce8 46-50,52,103-109,144-165
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "599c77dccc3cd4abab8afe187c60e9637cb22ef1",
+  "prompts": {},
+  "humans": {
+    "h_eb882fdf9e0ce8": {
+      "author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    }
+  }
+}
