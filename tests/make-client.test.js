@@ -206,16 +206,31 @@ function fixture(options = {}) {
     { ...box, get textContent() { return state.breadcrumbFolder; } }, leaf]; } };
   const workspace = { ...box, getBoundingClientRect: () => ({ width: state.workspaceWidth ?? 300, height: 200 }),
     querySelectorAll: selector => document.querySelectorAll(selector) };
+  // Newer Figma Desktop marks the Files workspace with code-app-files-workspace
+  // instead of the figmake container. The nav sits inside it, or beside it
+  // under a parent (navBeside); extra panes/navs model ambiguous layouts.
+  const newLayout = state.workspace === 'new';
+  const navs = state.navCount ?? 1;
+  const navList = Array(navs).fill(navigation);
+  const newPane = { ...box, getBoundingClientRect: () => ({ width: state.workspaceWidth ?? 300, height: 200 }),
+    querySelectorAll: selector => selector === 'nav[aria-label="Editor views"]' && !state.navBeside ? navList : document.querySelectorAll(selector) };
+  const newParent = { ...box, querySelectorAll: selector => document.querySelectorAll(selector) };
+  navigation.parentElement = newParent;
+  newPane.parentElement = state.navBeside ? { ...newParent, parentElement: newParent } : newParent;
+  const noNavPane = { ...newPane, querySelectorAll: selector => selector === 'nav[aria-label="Editor views"]' ? [] : document.querySelectorAll(selector) };
+  if (state.navBeside) newPane.querySelectorAll = noNavPane.querySelectorAll;
+  newPane.parentElement.querySelectorAll = selector => selector === 'nav[aria-label="Editor views"]' ? navList : document.querySelectorAll(selector);
   const document = {
     title: 'Test Make file', body: { get innerText() { return state.offline ? "Some changes won't be synced" : ''; } },
     querySelectorAll(selector) {
       if (selector === 'nav[aria-label="Editor views"] button[aria-label="Close Files tab"]') return closeTabs();
       if (selector === 'nav[aria-label="Editor views"] button[aria-label="Add workspace tab"]') return Array(state.addControls ?? 1).fill(addTab);
       if (selector === '[role="menu"]') return state.menuOpen ? Array(state.menuCount ?? 1).fill(menu) : [];
+      if (selector === '[data-testid="code-app-files-workspace"]') return newLayout ? Array(state.paneCount ?? 1).fill(newPane) : [];
       if (selector === 'input[type="radio"][value="code"]') return state.workspace ? [] : [radio];
       if (selector === 'input[type="radio"][value="preview"]') return state.workspace ? [] : [previewRadio];
-      if (selector === '[data-testid="figmake-workspace-container"]') return state.workspace ? [workspace] : [];
-      if (selector === 'nav[aria-label="Editor views"]') return [navigation];
+      if (selector === '[data-testid="figmake-workspace-container"]') return state.workspace && (!newLayout || state.bothMarkers) ? [workspace] : [];
+      if (selector === 'nav[aria-label="Editor views"]') return navList;
       if (selector === '[data-testid="files-workspace-header"]') return state.code ? Array(state.headers).fill(filesHeader) : [];
       if (selector === '[data-testid="files-workspace-header"] nav[aria-label="File path"]') return state.code ? [crumbs] : [];
       if (selector === '[data-testid="files-workspace-selected-file"]') return state.code ? [leaf] : [];
@@ -348,6 +363,43 @@ test('Files workspace opens without Code radios and reads after the tab becomes 
   assert.equal(state.tabClicks, 1);
   assert.equal(state.closeClicks, 0);
   assert.equal(state.dispatches.length, 0);
+});
+
+test('new layout (code-app-files-workspace) resolves with the nav inside or beside the pane', async t => {
+  for (const navBeside of [false, true]) {
+    const { client, state } = await setup(t, { workspace: 'new', navBeside, provisionOnFocus: false, reconnectOnClose: false });
+    const info = await client.inspect();
+    assert.equal(info.workspaceMode, 'files-workspace');
+    assert.equal(info.codeReady, true);
+    assert.equal((await client.read('src/App.tsx')).sha256, hash(state.content));
+  }
+});
+
+test('new layout without a visible Files pane anchors on the single nav and opens a Files tab', async t => {
+  const { client, state } = await setup(t, { workspace: 'new', paneCount: 0, code: false, filesTabs: 1, provisionOnFocus: false, reconnectOnClose: false });
+  assert.equal((await client.inspect()).workspaceMode, 'files-workspace');
+  assert.equal(state.tabClicks, 1);
+  assert.equal(state.closeClicks, 0);
+});
+
+test('legacy workspace marker wins when both markers exist and keeps its hidden-workspace error', async t => {
+  const { client } = await setup(t, { workspace: 'new', bothMarkers: true, paneCount: 2 });
+  assert.equal((await client.inspect()).workspaceMode, 'files-workspace');
+
+  const { client: hidden, state } = await setup(t, { workspace: 'new', bothMarkers: true, workspaceWidth: 0 });
+  await assert.rejects(hidden.inspect(), /Make workspace is hidden or has no layout\. Select this project tab in Figma Desktop/);
+  assert.equal(state.tabClicks, 0);
+  assert.equal(state.closeClicks, 0);
+});
+
+test('new layout refuses several Files panes or several Editor views navs', async t => {
+  for (const options of [{ paneCount: 2 }, { navCount: 2 }, { navCount: 0 },
+    { paneCount: 0, navCount: 0 }, { paneCount: 0, navCount: 2 }]) {
+    const { client, state } = await setup(t, { workspace: 'new', ...options });
+    await assert.rejects(client.inspect(), /Make workspace is unavailable or ambiguous/);
+    assert.equal(state.tabClicks, 0);
+    assert.equal(state.closeClicks, 0);
+  }
 });
 
 test('Files workspace reuses one visible pane among multiple tabs and reveals a hidden tree', async t => {
