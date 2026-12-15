@@ -13,7 +13,7 @@ Two "tab" meanings exist. A Figma Desktop tab is a CDP page target per project (
 `makeWorkspace` first needs a root element; every later query (nav, `Close Files tab`, header, tree) is scoped to it (`src/make-workspace.js:23`).
 
 1. Legacy `[data-testid="figmake-workspace-container"]`: if present it is the root (exactly one visible; one hidden gives the "hidden or has no layout" error). Old layout behaviour and messages are unchanged.
-2. Otherwise (Figma Desktop after 2026-12-15 no longer renders it) the Files workspace is `[data-testid="code-app-files-workspace"]`. With one visible pane, the root is its nearest ancestor (the pane itself first) that contains exactly one visible `nav[aria-label="Editor views"]`, because live inspection did not show whether the nav sits inside the pane or beside it. A level with two or more navs stops the walk.
+2. Otherwise, the Files workspace is `[data-testid="code-app-files-workspace"]`. With one visible pane, the root is its nearest ancestor (the pane itself first) that contains exactly one visible `nav[aria-label="Editor views"]`. The nav may sit inside the pane or beside it; a level with two or more navs stops the walk.
 3. With no visible Files pane (for example the Browser tab is active), a single visible nav anchors the root (its parent), so Files tabs can still be selected or opened.
 4. Several visible panes, zero visible panes without a unique visible nav, or one pane with no ancestor containing exactly one visible nav throw `Make workspace is unavailable or ambiguous. Run make ui to inspect this layout.`
 

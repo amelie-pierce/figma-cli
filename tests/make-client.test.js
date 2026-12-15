@@ -229,7 +229,7 @@ function fixture(options = {}) {
       if (selector === '[data-testid="code-app-files-workspace"]') return newLayout ? Array(state.paneCount ?? 1).fill(newPane) : [];
       if (selector === 'input[type="radio"][value="code"]') return state.workspace ? [] : [radio];
       if (selector === 'input[type="radio"][value="preview"]') return state.workspace ? [] : [previewRadio];
-      if (selector === '[data-testid="figmake-workspace-container"]') return state.workspace && !newLayout ? [workspace] : [];
+      if (selector === '[data-testid="figmake-workspace-container"]') return state.workspace && (!newLayout || state.bothMarkers) ? [workspace] : [];
       if (selector === 'nav[aria-label="Editor views"]') return navList;
       if (selector === '[data-testid="files-workspace-header"]') return state.code ? Array(state.headers).fill(filesHeader) : [];
       if (selector === '[data-testid="files-workspace-header"] nav[aria-label="File path"]') return state.code ? [crumbs] : [];
@@ -382,10 +382,23 @@ test('new layout without a visible Files pane anchors on the single nav and open
   assert.equal(state.closeClicks, 0);
 });
 
+test('legacy workspace marker wins when both markers exist and keeps its hidden-workspace error', async t => {
+  const { client } = await setup(t, { workspace: 'new', bothMarkers: true, paneCount: 2 });
+  assert.equal((await client.inspect()).workspaceMode, 'files-workspace');
+
+  const { client: hidden, state } = await setup(t, { workspace: 'new', bothMarkers: true, workspaceWidth: 0 });
+  await assert.rejects(hidden.inspect(), /Make workspace is hidden or has no layout\. Select this project tab in Figma Desktop/);
+  assert.equal(state.tabClicks, 0);
+  assert.equal(state.closeClicks, 0);
+});
+
 test('new layout refuses several Files panes or several Editor views navs', async t => {
-  for (const options of [{ paneCount: 2 }, { navCount: 2 }, { paneCount: 0, navCount: 0 }, { paneCount: 0, navCount: 2 }]) {
-    const { client } = await setup(t, { workspace: 'new', ...options });
-    await assert.rejects(client.inspect(), /Make workspace is unavailable or ambiguous|navigation is unavailable or ambiguous/);
+  for (const options of [{ paneCount: 2 }, { navCount: 2 }, { navCount: 0 },
+    { paneCount: 0, navCount: 0 }, { paneCount: 0, navCount: 2 }]) {
+    const { client, state } = await setup(t, { workspace: 'new', ...options });
+    await assert.rejects(client.inspect(), /Make workspace is unavailable or ambiguous/);
+    assert.equal(state.tabClicks, 0);
+    assert.equal(state.closeClicks, 0);
   }
 });
 
