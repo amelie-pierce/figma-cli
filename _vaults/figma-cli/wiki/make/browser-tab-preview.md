@@ -12,7 +12,7 @@ date: 2026-10-24
 
 - Make retitles the Browser tab with the previewed page's `<title>` (for example `LMA · Local Prototype`), as Files tabs take filenames, so its label is never an identity (observed live on 2026-10-24).
 - Every workspace tab button in `nav[aria-label="Editor views"]` carries `data-workspace-tab="true"`; only a Files tab has a close control (`data-workspace-tab-close`, aria-label `Close Files tab`). The Browser tab has none, and nothing (no `aria-controls`) links a tab to the preview iframe (observed live on 2026-10-24).
-- The Browser tab is therefore the one visible workspace tab that is not a Files tab (`src/make-workspace.js:41`). None or more than one refuses with the count found; no tab is opened, closed, or added.
+- The Browser tab is therefore the one visible workspace tab that is not a Files tab (`src/make-workspace.js:61`). None or more than one refuses with the count found; no tab is opened, closed, or added.
 - The legacy Code/Preview radio layout uses the Preview radio instead (`src/make-workspace.js:14`).
 
 ## Finding and reading the preview frame

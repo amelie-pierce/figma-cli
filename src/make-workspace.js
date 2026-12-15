@@ -25,6 +25,26 @@ export function makeWorkspace(action) {
   if (candidates.length === 1 && !roots.length) {
     throw new Error('Make workspace is hidden or has no layout. Select this project tab in Figma Desktop, show its workspace, and let the editor finish loading before retrying.');
   }
+  // Newer Figma Desktop no longer renders the container above. The layout is
+  // then rooted at the nearest ancestor of the one visible Files workspace
+  // that holds exactly one visible Editor views nav, so every later query
+  // (nav, Close Files tab, header, tree) is scoped as before.
+  if (!candidates.length) {
+    const navs = element => [...element.querySelectorAll('nav[aria-label="Editor views"]')].filter(visible);
+    const panes = [...document.querySelectorAll('[data-testid="code-app-files-workspace"]')].filter(visible);
+    if (panes.length > 1) throw new Error('Make workspace is unavailable or ambiguous. Run make ui to inspect this layout.');
+    if (panes.length === 1) {
+      for (let node = panes[0]; node; node = node.parentElement) {
+        const found = navs(node).length;
+        if (found > 1) break;
+        if (found === 1) { roots.push(node); break; }
+      }
+    } else if (navs(document).length === 1) {
+      // No Files pane is shown (for example the Browser tab is active), so the
+      // nav alone anchors the root; Files tabs can still be selected from it.
+      roots.push(navs(document)[0].parentElement);
+    }
+  }
   if (roots.length !== 1) throw new Error('Make workspace is unavailable or ambiguous. Run make ui to inspect this layout.');
   const root = roots[0];
   const navigation = [...root.querySelectorAll('nav[aria-label="Editor views"]')].filter(visible);
