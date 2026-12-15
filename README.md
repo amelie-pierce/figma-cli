@@ -71,7 +71,7 @@ For Make work, write readable React/TSX directly through the CLI using stdin. Ke
 With Node.js 22 LTS installed, run:
 
 ```sh
-npm install -g https://github.com/amelie-pierce/figma-cli/archive/refs/tags/v2.2.5-make.3.tar.gz
+npm install -g https://github.com/amelie-pierce/figma-cli/archive/refs/tags/v2.2.5-make.4.tar.gz
 figma-cli skills status
 ```
 
