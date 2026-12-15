@@ -1,0 +1,27 @@
+README.md
+  s_e40fc009410d2e::t_5e320b146721c1 74
+.claude-plugin/plugin.json
+  s_e40fc009410d2e::t_5e320b146721c1 3
+.claude-plugin/marketplace.json
+  s_e40fc009410d2e::t_5e320b146721c1 12
+package.json
+  s_e40fc009410d2e::t_5e320b146721c1 3
+package-lock.json
+  s_e40fc009410d2e::t_5065e64e604025 3,9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "06072b5376bcb37a2647f2607fd2775dbdd2a4fa",
+  "prompts": {},
+  "sessions": {
+    "s_e40fc009410d2e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27985-cdc8-7d20-91e6-c31ef52d34b2",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    }
+  }
+}
