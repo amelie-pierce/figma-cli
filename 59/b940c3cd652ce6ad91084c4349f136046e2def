@@ -1,0 +1,29 @@
+_vaults/figma-cli/wiki/make/files-tab-resolution.md
+  s_12512bb7a5bb5d::t_9359129b24a908 16
+tests/make-client.test.js
+  s_dc8f1c3b095cc8::t_493030dbfd1488 232,385-394,396-401
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "59b940c3cd652ce6ad91084c4349f136046e2def",
+  "prompts": {},
+  "sessions": {
+    "s_12512bb7a5bb5d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27967-c5a7-7903-867a-b2e06a38e4b0",
+        "model": "gpt-6-sol"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    },
+    "s_dc8f1c3b095cc8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27964-176e-75e0-b9a3-3513101f9d49",
+        "model": "gpt-6-sol"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    }
+  }
+}
