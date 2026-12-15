@@ -115,7 +115,11 @@ async function treeDOMAction(action) {
       throw new Error('Make file tree content height is unavailable.');
     }
     const rows = elements.map((element) => {
-      const file = element.querySelector('[data-testid="code-file-item"]');
+      // Older Make marks a file control with data-testid="code-file-item";
+      // current Make renders it, like a folder, as a button labelled
+      // File "<name>". The label check below still pins either to its row.
+      const file = element.querySelector('[data-testid="code-file-item"]') ||
+        element.querySelector('button[aria-label^="File "]');
       const folder = element.querySelector('button[aria-label^="Folder "]');
       if (Boolean(file) === Boolean(folder)) throw new Error('Ambiguous Make file tree row type.');
       const control = file || folder;

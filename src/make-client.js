@@ -256,6 +256,7 @@ function makeEditorAction(action, workspace) {
     const expanded = ancestor.getAttribute('aria-expanded') ?? folder?.getAttribute('aria-expanded');
     const folderExpanded = folder?.getAttribute('aria-expanded');
     if (!folder || ancestor.querySelector('[data-testid="code-file-item"]') ||
+        ancestor.querySelector('button[aria-label^="File "]') ||
         ancestor.getAttribute('aria-label') !== expected.name ||
         Number(ancestor.getAttribute('aria-level')) !== expected.level ||
         ancestor.getBoundingClientRect().height !== expected.height ||

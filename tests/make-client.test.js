@@ -161,13 +161,13 @@ function fixture(options = {}) {
     getBoundingClientRect: () => ({ width: state.folderVisible ? 300 : 0, height: state.folderHeight }),
     getAttribute: (name) => ({ 'aria-label': state.folderName, 'aria-level': String(state.folderLevel),
       'aria-expanded': String(state.folderExpanded) })[name] ?? null,
-    querySelector: (selector) => selector === '[data-testid="code-file-item"]' ? null : folderControl,
+    querySelector: (selector) => selector === 'button[aria-label^="Folder "]' ? folderControl : null,
   };
   const extraRows = extra.map((name, index) => {
     const control = { getAttribute: (attribute) => ({ 'aria-label': `Folder "${name}"`, 'aria-expanded': 'true' })[attribute] ?? null };
     return { ...box, parentElement: content, style: { top: `${32 * (index + 1)}px` },
       getAttribute: (attribute) => ({ 'aria-label': name, 'aria-level': String(index + 2), 'aria-expanded': 'true' })[attribute] ?? null,
-      querySelector: (selector) => selector === '[data-testid="code-file-item"]' ? null : control };
+      querySelector: (selector) => selector === 'button[aria-label^="Folder "]' ? control : null };
   });
   const tree = { ...box, parentElement: {}, querySelectorAll: () => [...(state.folderPresent ? [folderRow] : []), ...extraRows, fileRow] };
   viewport.parentElement = tree;
