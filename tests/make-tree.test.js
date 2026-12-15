@@ -43,9 +43,13 @@ function file(name) { return { name, kind: 'file' }; }
 function folder(name, children, expanded = false) { return { name, kind: 'folder', children, expanded }; }
 
 /** Minimal DOM fixture: execute the production scripts against real virtualized
- * behavior, rather than replacing their return values with hand-authored rows. */
+ * behavior, rather than replacing their return values with hand-authored rows.
+ * `layout` picks the file control markup: 'legacy' marks it with
+ * data-testid="code-file-item"; 'current' renders a button labelled
+ * File "<name>", like folders. `rowControls` overrides which controls a
+ * path's row carries ('file', 'folder', both or neither). */
 function fixture(nodes, { clientHeight = 64, skipPath, onAction, rejectSelection = false,
-  missingRootReadsAfterClick = 0, lazyMs = 0 } = {}) {
+  missingRootReadsAfterClick = 0, lazyMs = 0, layout = 'legacy', rowControls = {} } = {}) {
   let clock = 0; // fake page clock: the page's setTimeout advances it
   let selectedPath = null;
   let position = 0;
@@ -96,9 +100,13 @@ function fixture(nodes, { clientHeight = 64, skipPath, onAction, rejectSelection
         getBoundingClientRect: () => ({ height: 32, width: 316 }),
         getAttribute: (name) => ({ 'aria-label': node.name, 'aria-level': String(level),
           'aria-expanded': node.kind === 'folder' ? String(node.expanded) : null })[name] ?? null,
-        querySelector: (selector) => selector === '[data-testid="code-file-item"]'
-          ? (node.kind === 'file' ? control : null)
-          : (node.kind === 'folder' ? control : null),
+        querySelector: (selector) => {
+          const controls = rowControls[path] ?? [node.kind];
+          if (selector === '[data-testid="code-file-item"]') return layout === 'legacy' && controls.includes('file') ? control : null;
+          if (selector === 'button[aria-label^="File "]') return layout === 'current' && controls.includes('file') ? control : null;
+          if (selector === 'button[aria-label^="Folder "]') return controls.includes('folder') ? control : null;
+          throw new Error(`Unexpected Make tree selector: ${selector}`);
+        },
       }];
     }),
   };
@@ -132,6 +140,28 @@ describe('Make virtualized DOM traversal', () => {
     assert.ok(transport.actions.filter((action) => action.type === 'scroll').length > 4);
     assert.equal(transport.selectedPath, null);
   });
+
+  it('reads and selects in the current layout, where a file row is a File "<name>" button', async () => {
+    const transport = fixture([folder('src', [folder('components', [file('App.tsx')]), file('main.tsx')]),
+      file('index.html'), file('package.json')], { layout: 'current', clientHeight: 96 });
+    assert.deepEqual((await listMakeFiles(transport)).map((entry) => [entry.path, entry.kind]), [
+      ['src', 'folder'], ['src/components', 'folder'], ['src/components/App.tsx', 'file'],
+      ['src/main.tsx', 'file'], ['index.html', 'file'], ['package.json', 'file']]);
+    assert.deepEqual(transport.clicks, ['src', 'src/components']);
+    assert.equal((await selectMakeFile(transport, 'src/main.tsx')).path, 'src/main.tsx');
+    assert.equal(transport.selectedPath, 'src/main.tsx');
+  });
+
+  for (const layout of ['legacy', 'current']) {
+    for (const [label, controls] of [['both a file and a folder control', ['file', 'folder']], ['no row control', []]]) {
+      it(`refuses a ${layout}-layout row with ${label} before any click`, async () => {
+        const transport = fixture([folder('src', [file('a')]), file('b')], { layout, rowControls: { b: controls } });
+        await assert.rejects(listMakeFiles(transport), /Ambiguous Make file tree row type/);
+        await assert.rejects(selectMakeFile(transport, 'b'), /Ambiguous Make file tree row type/);
+        assert.deepEqual(transport.clicks, []);
+      });
+    }
+  }
 
   it('uses list content height when the viewport is taller than the whole tree', async () => {
     const transport = fixture([file('index.html'), file('package.json')], { clientHeight: 953 });
