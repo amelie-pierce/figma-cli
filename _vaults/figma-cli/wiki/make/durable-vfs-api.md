@@ -1,7 +1,7 @@
 ---
 title: Make client VFS lookup compatibility
-description: Current async entry lookup, text-entry guards, and the read-only verification boundary.
-date: 2026-10-24
+description: Current async entry lookup, text-entry guards, the createVersion holder, and the read-only verification boundary.
+date: 2026-12-16
 ---
 
 # Durable VFS API
@@ -58,3 +58,31 @@ Use the offline Make suite for this repair. Broad `npm test` can reach a live
 Design file through the roundtrip test; see [test-layout.md](../testing/test-layout.md).
 
 Updated 2026-11-25: `writeDurableBatch` (up to 25 files per operation, one tree scan before and after, per-file read-back) uses the same page action for each write and delete, with the same `expectedContent` guard per file; see [write-cost.md](write-cost.md).
+
+## createVersion holder (updated 2026-12-16)
+
+Current Make no longer puts its workspace client at `props.state.sandbox`, so
+the save action found no version function and threw "Make version function or
+thread is absent or ambiguous." before calling anything. A read-only fiber
+scan on 2026-12-16 (no page function called) found:
+
+- no fiber props with `state.sandbox`; the `state` props that remain hold
+  preview and navigation state;
+- one workspace-client class instance whose prototype `createVersion` is
+  async, takes one argument and reads `threadId` and `title`. Two fibers carry
+  it directly as `props.workload`, and its `vfs` is the same object as the
+  single client VFS the durable writes use;
+- four plain objects (`runtime.chat`, `runtime.versions`, `runtime.review`,
+  `chatWorkspace`, also reachable through context values) whose own
+  `createVersion` is a one-line wrapper that delegates;
+- the thread still at `props.chatController.chatSdkState.threadId`, one
+  distinct value.
+
+The page action now accepts the client from `props.state.sandbox` or
+`props.workload` (direct fiber props only; nested wrappers are not collected)
+and still requires exactly one distinct client and one thread before it calls
+`createVersion({ threadId, title })` once (`src/make-durable.js:35`). Synthetic
+fixtures cover the current shape, the earlier shape, and the absent and
+ambiguous refusals (`tests/make-durable.test.js`, "page-side save" tests).
+Whether the save itself succeeds against current Make is **UNVERIFIED**: no
+version was created during the scan.

@@ -32,7 +32,12 @@ export async function makeDurablePageAction(action) {
         hasBaseline: changes?.hasBaseline === true, loading: changes?.isLoading === true, error: !!changes?.error, paths });
     }
     if (typeof props?.vfs?.writeFile === 'function' && typeof props.vfs.deleteFile === 'function') vfsSet.add(props.vfs);
-    if (typeof props?.state?.sandbox?.createVersion === 'function') sandboxSet.add(props.state.sandbox);
+    // Make's workspace client, which owns createVersion: props.state.sandbox in
+    // earlier Make, props.workload in current Make. Nested wrappers that only
+    // delegate to it are not collected; every holder still must be one object.
+    for (const client of [props?.state?.sandbox, props?.workload]) {
+      if (typeof client?.createVersion === 'function') sandboxSet.add(client);
+    }
     const threadId = props?.chatController?.chatSdkState?.threadId;
     if (typeof threadId === 'string' && threadId) threads.add(threadId);
     if (fiber?.sibling) fibers.push(fiber.sibling);

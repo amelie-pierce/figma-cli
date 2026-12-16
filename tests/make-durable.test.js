@@ -493,6 +493,67 @@ test('page-side save refuses unrelated pending paths before createVersion', asyn
   } finally { globalThis.document = prior; }
 });
 
+// Synthetic Make page shapes for the save action. The earlier Make holds its
+// workspace client at props.state.sandbox; current Make at props.workload,
+// shared by several fibers, beside nested wrappers that only delegate to it.
+const pending = { isGitSourceOfTruth: true, hasBaseline: true, baselineMakeVersionGitSha: base,
+  changedFiles: [{ path: 'src/a.ts' }], isLoading: false, error: null };
+class SyntheticWorkload {
+  constructor(calls) { this.calls = calls; this.vfs = {}; }
+  async createVersion(args) { this.calls.push(args); return { id: 'v', versionNumber: 2, gitSha: next }; }
+}
+function fiberChain(propsList) {
+  const fibers = propsList.map(memoizedProps => ({ memoizedProps, child: null, sibling: null }));
+  fibers.forEach((fiber, index) => { fiber.child = fibers[index + 1] || null; });
+  return fibers[0];
+}
+async function pageSave(propsList) {
+  const prior = globalThis.document;
+  globalThis.document = { querySelectorAll: () => [{ '__reactFiber$test': fiberChain(propsList) }] };
+  try { return await makeDurablePageAction({ type: 'save', title: 'Saved', expectedPaths: ['src/a.ts'], expectedGitSha: base }); }
+  finally { globalThis.document = prior; }
+}
+const chat = threadId => ({ chatController: { chatSdkState: { threadId } } });
+function currentMakeProps(workload, wrapperCalls) {
+  const wrapper = { createVersion: (...args) => { wrapperCalls.push(args); return workload.createVersion(...args); } };
+  return [{ value: { codeFileChanges: pending } }, { value: { access: wrapper } }, { runtime: { chat: wrapper, versions: wrapper } },
+    { footerProps: { workload }, workload }, { workload }, chat('thread'), { value: { ...chat('thread'), threadId: 'thread' } }];
+}
+
+test('page-side save calls the current Make workload createVersion once with the thread and title', async () => {
+  const calls = [], wrapperCalls = [];
+  const result = await pageSave(currentMakeProps(new SyntheticWorkload(calls), wrapperCalls));
+  assert.deepEqual(result, { id: 'v', versionNumber: 2, gitSha: next });
+  assert.deepEqual(calls, [{ threadId: 'thread', title: 'Saved' }]);
+  assert.deepEqual(wrapperCalls, [], 'delegating wrappers are never called');
+});
+
+test('page-side save still calls the earlier Make state.sandbox createVersion once', async () => {
+  const calls = [];
+  const sandbox = new SyntheticWorkload(calls);
+  assert.deepEqual(await pageSave([{ codeFileChanges: pending, state: { sandbox }, ...chat('thread') }]),
+    { id: 'v', versionNumber: 2, gitSha: next });
+  assert.deepEqual(calls, [{ threadId: 'thread', title: 'Saved' }]);
+  const same = [];
+  const shared = new SyntheticWorkload(same);
+  await pageSave([{ codeFileChanges: pending, state: { sandbox: shared } }, { workload: shared }, chat('thread')]);
+  assert.equal(same.length, 1, 'one client under both holders is one client');
+});
+
+test('page-side save refuses an absent or ambiguous version function or thread without calling createVersion', async () => {
+  const calls = [];
+  const refused = /Make version function or thread is absent or ambiguous/;
+  const workload = new SyntheticWorkload(calls);
+  await assert.rejects(pageSave([{ codeFileChanges: pending, footerProps: { workload } }, chat('thread')]), refused,
+    'a nested wrapper alone is not the workspace client');
+  await assert.rejects(pageSave([{ codeFileChanges: pending, workload: {} }, chat('thread')]), refused);
+  await assert.rejects(pageSave([{ codeFileChanges: pending, workload }, { workload: new SyntheticWorkload(calls) }, chat('thread')]), refused);
+  await assert.rejects(pageSave([{ codeFileChanges: pending, workload }, { state: { sandbox: new SyntheticWorkload(calls) } }, chat('thread')]), refused);
+  await assert.rejects(pageSave([{ codeFileChanges: pending, workload }]), refused);
+  await assert.rejects(pageSave([{ codeFileChanges: pending, workload }, chat('thread'), chat('other')]), refused);
+  assert.deepEqual(calls, []);
+});
+
 test('absence read-back lists the nearest existing ancestor of a new directory', async () => {
   const client = new MakeClient({ transport: { close() {} }, timeoutMs: 2000 });
   client.fileKey = 'ScratchKey';

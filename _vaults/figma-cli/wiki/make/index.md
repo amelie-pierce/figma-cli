@@ -7,7 +7,7 @@
 - [filesystem-bridge.md](filesystem-bridge.md): why editor-based commands refuse deep files and Markdown, and how read/replace/import/verify/remove reach any file in the session's sandbox working copy through Make's own filesystem socket.
 - [persistence.md](persistence.md): mode-specific Make saving, session-only CLI writes, the `--session-only` gate, durable writes to preview-only Markdown, root files Make does not list as pending, and `--first-version` for a never-saved git-mode file.
 - [tracker-latency.md](tracker-latency.md): confirmed-write versus pending-tracker latency, exact-set settlement, inventory retries, and scratch-only regression evidence.
-- [durable-vfs-api.md](durable-vfs-api.md): current async VFS lookup, text-entry guards, legacy compatibility, and read-only live proof of the API repair.
+- [durable-vfs-api.md](durable-vfs-api.md): current async VFS lookup, text-entry guards, legacy compatibility, the current createVersion holder (props.workload), and read-only live proof of the API repairs.
 - [drift.md](drift.md): read-only hidden-file inventory, manifest comparison, and saved-state checks.
 - [sync.md](sync.md): explicit Make/workspace delta and plan-bound sync with the Core token gate.
 - [vendor-lock.md](vendor-lock.md): why direct writes, team commits and deploys refuse edits under a release-installed `src/vendor/atomic-aui`, and which commands may still write it.
