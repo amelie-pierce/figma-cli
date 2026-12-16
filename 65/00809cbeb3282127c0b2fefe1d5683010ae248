@@ -1,0 +1,33 @@
+_vaults/figma-cli/wiki/make/mode.md
+  s_7074b711c6d6e6::t_8749d2ec723d64 4
+  s_7074b711c6d6e6::t_269c754b70fbcd 22
+_vaults/figma-cli/wiki/make/durable-vfs-api.md
+  s_7074b711c6d6e6::t_269c754b70fbcd 13,18,25-26,37,84
+_vaults/figma-cli/wiki/make/tracker-latency.md
+  s_7074b711c6d6e6::t_8749d2ec723d64 4
+  s_7074b711c6d6e6::t_269c754b70fbcd 38,53
+_vaults/figma-cli/wiki/make/index.md
+  s_7074b711c6d6e6::t_269c754b70fbcd 10
+_vaults/figma-cli/wiki/make/deploy.md
+  s_7074b711c6d6e6::t_269c754b70fbcd 44
+  s_7074b711c6d6e6::t_8749d2ec723d64 4
+_vaults/figma-cli/wiki/make/persistence.md
+  s_7074b711c6d6e6::t_c669b3c50fe9f9 28,44,56
+  s_7074b711c6d6e6::t_8749d2ec723d64 4
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6500809cbeb3282127c0b2fefe1d5683010ae248",
+  "prompts": {},
+  "sessions": {
+    "s_7074b711c6d6e6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27c36-208b-7000-86c1-71a530c924a3",
+        "model": "gpt-6-sol"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    }
+  }
+}
