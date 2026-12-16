@@ -1,0 +1,27 @@
+.claude-plugin/marketplace.json
+  s_288d8cfdd7b094::t_8baacd8bc12689 12
+.claude-plugin/plugin.json
+  s_288d8cfdd7b094::t_da85f7223e9d41 3
+README.md
+  s_288d8cfdd7b094::t_3fc909933e6121 74
+package-lock.json
+  s_288d8cfdd7b094::t_3449843742ade9 3,9
+package.json
+  s_288d8cfdd7b094::t_46cc81f023b58a 3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "07f04e7117b613861abb5f088cdc60cd55b8f756",
+  "prompts": {},
+  "sessions": {
+    "s_288d8cfdd7b094": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27c6f-39ba-7e80-9edc-0255d8771471",
+        "model": "gpt-6-sol"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    }
+  }
+}
