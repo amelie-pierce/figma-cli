@@ -1,7 +1,7 @@
 ---
 title: Make pending tracker latency
 description: Why a confirmed write can precede the pending set, and how guards wait without accepting unrelated changes.
-date: 2026-11-07
+date: 2026-12-16
 ---
 
 # Diagnosis
@@ -35,7 +35,7 @@ through `deleteDurable`, and ordinary `make save-version` through
 - The pre-write and pre-delete guards still require the saved version and
   pending paths to equal their earlier snapshot. SHA and page-side content
   guards remain in place (`src/make-client.js:911`, `src/make-client.js:1030`,
-  `src/make-durable.js:84`).
+  `src/make-durable.js:90`).
 - After content verification, `_pendingAfterMutation` derives the exact
   expected pending set from the saved entry and the new bytes or absence.
   Restoring saved bytes, or deleting a newly created file, removes the path.
@@ -50,7 +50,7 @@ through `deleteDurable`, and ordinary `make save-version` through
 - `saveVersion` waits for missing expected paths before applying the unchanged
   exact-set check and the page-side `createVersion` guard. The allowlist for
   unlisted instruction files is unchanged (`src/make-client.js:1080`,
-  `src/make-durable.js:41`, `src/make-durable.js:158`).
+  `src/make-durable.js:46`, `src/make-durable.js:163`).
 - Tracker failures after confirmed writes have distinct error codes, so deploy
   cannot mistake them for a pre-write `MAKE_PENDING_CHANGED` refusal and replay
   the mutation. Uncertain-write read-back also settles the tracker before

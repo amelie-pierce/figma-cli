@@ -1,7 +1,7 @@
 ---
 title: Make team-mode toggle (make mode team|solo)
 description: How make mode adds or removes the team marker as its own saved version, why the save is checked as a tree, the gate exemption's scope, reload verification and receipts.
-date: 2026-10-14
+date: 2026-12-16
 ---
 
 # Make team-mode toggle
@@ -19,7 +19,7 @@ date: 2026-10-14
 Make does not list paths under a dot folder such as `.figma-cli/` in `codeFileChanges.changedFiles`: a scratch probe write showed `pendingCount` 0 while the working tree SHA changed (2026-10-14). `save-version`'s exact-pending check cannot see the marker, so `saveCheckedVersion` (`src/make-client.js:692`) generalizes the first-version save:
 
 - base: the saved version's tree, or with `--first-version` the `since` sandbox commit (default: the sandbox head read before the write);
-- Make must list nothing pending, and the working copy's difference from the base must equal the expected paths exactly (`requireFirstVersionPending`, `src/make-durable.js:107`); `make mode` passes `makeManaged`, which leaves Make-managed `.figma/make/` config out of that difference;
+- Make must list nothing pending, and the working copy's difference from the base must equal the expected paths exactly (`requireFirstVersionPending`, `src/make-durable.js:142`); `make mode` passes `makeManaged`, which leaves Make-managed `.figma/make/` config out of that difference;
 - `createVersion` is called with an empty expected list, and the saved tree must equal the working tree the check read.
 
 `saveFirstVersion` now delegates to it (`src/make-client.js:681`).
