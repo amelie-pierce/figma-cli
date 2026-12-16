@@ -10,20 +10,20 @@ Updated 2026-10-24: the current client exposes `fetchEntry(path)` instead of
 `getFileEntryByPath(path)`. The durable page action awaits `fetchEntry` when
 available, falling back to the old lookup only when the new method is absent.
 Both receive an absolute project path. Lookup failures propagate; there is no
-cache-only or deprecated-method fallback (`src/make-durable.js:63`).
+cache-only or deprecated-method fallback (`src/make-durable.js:74`).
 
 `fetchEntry` can return a file, a directory, or null. Files retain the
 `asyncContents` getter. The adapter accepts only string content, preserving
 empty files and exact Unicode/newline bytes while rejecting directories and
-non-text entries. A nullish entry is absent (`src/make-durable.js:68`,
+non-text entries. A nullish entry is absent (`src/make-durable.js:81`,
 `tests/make-vfs-api.test.js:7`, `tests/make-vfs-api.test.js:43`,
 `tests/make-vfs-api.test.js:94`).
 
 The same lookup serves durable reads and the final expected-content comparison
 before `writeFile(path, content)` or `deleteFile(path)`. Their call signatures
 are unchanged, as is `createVersion({ threadId, title })`; save still checks
-the exact baseline and pending paths first (`src/make-durable.js:41`,
-`src/make-durable.js:75`, `tests/make-vfs-api.test.js:65`,
+the exact baseline and pending paths first (`src/make-durable.js:46`,
+`src/make-durable.js:91`, `tests/make-vfs-api.test.js:65`,
 `tests/make-vfs-api.test.js:124`). The marker caller therefore needs no special
 fallback, and the serialized caller test also enforces exact-file identity
 (`src/make-client.js:1156`, `tests/make-vfs-api.test.js:52`).
@@ -34,7 +34,7 @@ On 2026-10-24, a bounded React-fiber scan and prototype-method inspection on
 Lab Management Application (`YBej9OBlqmwTX236XolhZj`, Desktop port 9333) found one
 VFS with `fetchEntry`, `getCachedEntry`, and `deprecatedGetFileEntryByPath`, but
 no `getFileEntryByPath`. The existing marker read reproduced the TypeError.
-`writeFile`, `deleteFile`, and the sandbox `createVersion` function remained
+`writeFile`, `deleteFile`, and the then-current sandbox `createVersion` function remained
 present. These observations are modeled in the offline fixture
 (`tests/make-vfs-api.test.js:7`).
 
@@ -81,7 +81,7 @@ scan on 2026-12-16 (no page function called) found:
 The page action now accepts the client from `props.state.sandbox` or
 `props.workload` (direct fiber props only; nested wrappers are not collected)
 and still requires exactly one distinct client and one thread before it calls
-`createVersion({ threadId, title })` once (`src/make-durable.js:35`). Synthetic
+`createVersion({ threadId, title })` once (`src/make-durable.js:63`). Synthetic
 fixtures cover the current shape, the earlier shape, and the absent and
 ambiguous refusals (`tests/make-durable.test.js`, "page-side save" tests).
 Whether the save itself succeeds against current Make is **UNVERIFIED**: no

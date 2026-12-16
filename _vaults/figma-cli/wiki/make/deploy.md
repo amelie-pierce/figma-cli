@@ -1,7 +1,7 @@
 ---
 title: Deploying GitHub main into Make (make deploy)
 description: The repo-admin deploy of main into a team-mode Make file; guards, plan, content comparison, write order, receipt and tag, recovery stages, and the live proof.
-date: 2026-12-09
+date: 2026-12-16
 ---
 
 Updated 2026-10-15: dependency changes (write order, waiting out Make's own install, lockfiles written through the client) and the CDP timeout for large files.
@@ -41,7 +41,7 @@ path, which Make keeps listing. Paths inside dot folders and root dot files rema
 excluded from this comparison; Make is known to omit `.figma-cli/` paths from
 its pending list. Root instruction files remain optional
 (`src/make-deploy.js:1213`, `src/make-client.js:64`, `src/make-client.js:684`,
-`src/make-client.js:1145`, `src/make-durable.js:158`). Offline coverage exercises
+`src/make-client.js:1145`, `src/make-durable.js:163`). Offline coverage exercises
 saved-version and override comparisons, the final save, and receipt resume
 (`tests/make-durable.test.js:1057`, `tests/make-deploy.test.js:522`). Live Make
 recovery with this build is **UNVERIFIED**.
