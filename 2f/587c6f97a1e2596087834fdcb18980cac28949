@@ -1,0 +1,20 @@
+_vaults/figma-cli/wiki/make/file-tree.md
+  s_2e8af2e1e5bd08::t_c935fed1034854 19,28
+  s_2e8af2e1e5bd08::t_c43add298c844f 9,15-17,27
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2f587c6f97a1e2596087834fdcb18980cac28949",
+  "prompts": {},
+  "sessions": {
+    "s_2e8af2e1e5bd08": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27a53-815d-72a1-bd3c-8606d8fd428f",
+        "model": "gpt-6-sol"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    }
+  }
+}
