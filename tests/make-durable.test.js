@@ -1075,6 +1075,12 @@ test('page-side override save requires the pinned pointer and unchanged pending 
     changes.isLoading = true;
     assert.match((await makeDurablePageAction(action)).refused, /pending file set/);
     assert.equal(calls, 1);
+    globalThis.document = { querySelectorAll: () => [] };
+    await assert.rejects(makeDurablePageAction(action), /Make React state is unavailable/);
+    assert.deepEqual(await makeDurablePageAction({ ...action,
+      protectedFiles: [{ path: '.figma-cli/project.json', expectedContent: 'reviewed' }] }),
+    { refused: 'Make page state is unavailable before createVersion.' });
+    assert.equal(calls, 1);
   } finally { globalThis.document = prior; }
 });
 
@@ -1695,7 +1701,7 @@ test('override save binds sandbox head and exact working-copy diff before create
 test('override save refuses protected content that changed after review before createVersion', async () => {
   const entry = digit => ({ mode: '100644', blob: digit.repeat(40) });
   const edited = new Map([...sinceFlat, ['src/App.tsx', entry('5')]]);
-  const run = async (path, reviewed, held, clientHeld = held, { lateHeld, binary = false } = {}) => {
+  const run = async (path, reviewed, held, clientHeld = held, { lateHeld, binary = false, pageGone = false, createFails = false } = {}) => {
     const headFlat = new Map([...sinceFlat, [path, entry('6')]]);
     const pin = { savedVersion: base, head, expectedDiff: [path, 'src/App.tsx'], allowedPaths: ['src/App.tsx'] };
     const workingFlat = held === null ? edited : new Map([...edited, [path, { mode: '100644', blob: gitBlobSha(Buffer.from(held)) }]]);
@@ -1718,12 +1724,17 @@ test('override save refuses protected content that changed after review before c
       if (action.type !== 'save' || lateHeld === undefined) return durable(action);
       calls.push(['action', action]);
       const vfs = { writeFile() {}, deleteFile() {}, fetchEntry: async () => {
+        if (pageGone) globalThis.document = { querySelectorAll: () => [] };
         if (lateHeld instanceof Error) throw lateHeld;
         return lateHeld === null ? null : { asyncContents: Promise.resolve(lateHeld) };
       } };
       const props = { codeFileChanges: { isGitSourceOfTruth: true, hasBaseline: true,
         baselineMakeVersionGitSha: base, changedFiles: [{ path: 'src/App.tsx' }], isLoading: false, error: null },
-      vfs, state: { sandbox: { createVersion: async () => { pageCreated++; return { id: 'version-id', versionNumber: 9, gitSha: next }; } } },
+      vfs, state: { sandbox: { createVersion: async () => {
+        pageCreated++;
+        if (createFails) throw new Error('save failed');
+        return { id: 'version-id', versionNumber: 9, gitSha: next };
+      } } },
       chatController: { chatSdkState: { threadId: 'thread' } } };
       const previous = globalThis.document;
       globalThis.document = { querySelectorAll: () => [{ '__reactFiber$test': { memoizedProps: props } }] };
@@ -1768,7 +1779,15 @@ test('override save refuses protected content that changed after review before c
     const unchanged = await run(path, 'config2', 'config2', 'config2', { lateHeld: 'config2' });
     assert.equal(unchanged.result.verification, 'saved-version-clean-baseline; saved-content-matched');
     assert.equal(unchanged.created, 1);
+    const vanished = await run(path, 'config2', 'config2', 'config2', { lateHeld: 'config2', pageGone: true });
+    assert.match(vanished.result.message, /page state is unavailable before createVersion/);
+    assert.equal(vanished.result.createVersionCalled, undefined);
+    assert.equal(vanished.created, 0);
   }
+  const failedVersion = await run('.figma-cli/project.json', 'config2', 'config2', 'config2',
+    { lateHeld: 'config2', createFails: true });
+  assert.equal(failedVersion.result.createVersionCalled, true);
+  assert.equal(failedVersion.created, 1);
   const binaryPath = '.figma/make/icon.png';
   const binary = await run(binaryPath, 'binary', 'binary', new Error('text read forbidden'), { binary: true });
   assert.equal(binary.result.verification, 'saved-version-clean-baseline; saved-content-matched');

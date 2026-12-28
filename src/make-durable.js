@@ -46,7 +46,13 @@ export async function makeDurablePageAction(action) {
     }
     return { vfsSet, sandboxSet, threads, pendingStates };
   };
-  let page = scan();
+  const protectedSave = action.type === 'save' && !!action.protectedFiles?.length;
+  let page;
+  try { page = scan(); }
+  catch (error) {
+    if (protectedSave) return { refused: 'Make page state is unavailable before createVersion.' };
+    throw error;
+  }
   if (action.type === 'save' && action.protectedFiles?.length && page.vfsSet.size !== 1) {
     return { refused: `Make could not read back ${JSON.stringify(action.protectedFiles[0].path)} before createVersion.` };
   }
@@ -77,7 +83,8 @@ export async function makeDurablePageAction(action) {
         if (unreadable) return { refused: `Make could not read back ${JSON.stringify(path)} before createVersion.` };
         if (current !== expectedContent) return { refused: `Make client VFS content changed at ${JSON.stringify(path)} before createVersion.` };
       }
-      page = scan();
+      try { page = scan(); }
+      catch { return { refused: 'Make page state is unavailable before createVersion.' }; }
       if (page.vfsSet.size !== 1 || !page.vfsSet.has(vfs)) {
         return { refused: `Make client VFS changed before createVersion.` };
       }
