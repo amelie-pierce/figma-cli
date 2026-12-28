@@ -184,7 +184,9 @@ For exact commands and safe in-memory examples, read
    for missing expected pending paths but still refuses unrelated paths or a
    changed saved version. Do not add sleeps or replay a confirmed write.
 3. For durable work, call `save-version` with the exact pending path set and
-   record its version ID and git SHA. Include root `AGENTS.md` or `CLAUDE.md`
+   record its version ID and git SHA. Report `commentEntry.state` too: anything
+   but `present` means new comments may be off although the save is good; run
+   `make comments repair` (dry run first), never a second save. Include root `AGENTS.md` or `CLAUDE.md`
    when you changed them: Make does not list them as pending, so the result
    reports them under `unlistedFiles` after a post-save read. A git-mode file
    that has never been saved (`make status`: `hasBaseline: false`) needs

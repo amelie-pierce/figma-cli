@@ -139,7 +139,7 @@ export async function releaseAtomicaui(client, { requestedVersion, breakingChang
     archiveParts: release.manifest.archive.parts.length, manifestSha256: digest(release.output.get(`${prefix}manifest.json`)),
     latest: movesLatest ? selected : current.version,
     ...(movesLatest ? {} : { latestNote: `AtomicAUI ${selected} is older than the latest release ${current.version}, so latest.json still points at ${current.version}.` }),
-    savedVersion: saved.versionNumber, savedGitSha: saved.gitSha, verification: 'saved-version-clean-pending; remote-content-matched',
+    savedVersion: saved.versionNumber, savedGitSha: saved.gitSha, commentEntry: saved.commentEntry, verification: 'saved-version-clean-pending; remote-content-matched',
     publishSteps: PUBLISH };
 }
 
@@ -525,7 +525,7 @@ export async function installSoloRelease(client, release, { mode, resume = false
     throw new Error('Saved AtomicAUI release metadata differs.');
   }
   const preview = `figma-cli make preview --file ${file || 'KEY'}`;
-  return { mode: 'solo', report, savedVersion: saved.versionNumber, savedGitSha: saved.gitSha,
+  return { mode: 'solo', report, savedVersion: saved.versionNumber, savedGitSha: saved.gitSha, commentEntry: saved.commentEntry,
     verification: 'saved-version-clean-pending; vendor-content-matched', preview, ...(wiring.notes.length ? { notes: wiring.notes } : {}),
     summary: `${changeSummary(report)} Saved as Make version ${saved.versionNumber}. Review the app in the Make Preview tab (${preview}).` +
       wiring.notes.map(note => ` ${note}`).join('') };

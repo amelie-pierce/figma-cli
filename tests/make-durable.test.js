@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { MakeClient } from '../src/make-client.js';
@@ -10,6 +12,9 @@ import { classifyPending, savedBaseline } from '../src/make-checkpoint.js';
 import { treeOf } from '../src/make-project.js';
 import { scratchBaselineProblem } from './live/make-tracker-lag.mjs';
 import { makeDurablePageAction, requireExactPending, requireFirstVersionPending, requireGitMode } from '../src/make-durable.js';
+
+// Saves keep a lock and a record in the home folder; never in a real one here.
+process.env.HOME = process.env.USERPROFILE = mkdtempSync(join(tmpdir(), 'make-durable-'));
 
 const hash = text => createHash('sha256').update(text).digest('hex');
 const base = 'a'.repeat(40);
@@ -488,7 +493,7 @@ test('page-side save refuses unrelated pending paths before createVersion', asyn
     assert.equal(saved, 0);
     const accepted = await makeDurablePageAction({ type: 'save', title: 'Saved',
       expectedPaths: ['src/ours.ts', 'src/other.ts'], expectedGitSha: base });
-    assert.deepEqual(accepted, { id: 'v', versionNumber: 2, gitSha: next });
+    assert.deepEqual(accepted, { threadId: 'thread', id: 'v', versionNumber: 2, gitSha: next });
     assert.equal(saved, 1);
   } finally { globalThis.document = prior; }
 });
@@ -523,7 +528,7 @@ function currentMakeProps(workload, wrapperCalls) {
 test('page-side save calls the current Make workload createVersion once with the thread and title', async () => {
   const calls = [], wrapperCalls = [];
   const result = await pageSave(currentMakeProps(new SyntheticWorkload(calls), wrapperCalls));
-  assert.deepEqual(result, { id: 'v', versionNumber: 2, gitSha: next });
+  assert.deepEqual(result, { threadId: 'thread', id: 'v', versionNumber: 2, gitSha: next });
   assert.deepEqual(calls, [{ threadId: 'thread', title: 'Saved' }]);
   assert.deepEqual(wrapperCalls, [], 'delegating wrappers are never called');
 });
@@ -532,7 +537,7 @@ test('page-side save still calls the earlier Make state.sandbox createVersion on
   const calls = [];
   const sandbox = new SyntheticWorkload(calls);
   assert.deepEqual(await pageSave([{ codeFileChanges: pending, state: { sandbox }, ...chat('thread') }]),
-    { id: 'v', versionNumber: 2, gitSha: next });
+    { threadId: 'thread', id: 'v', versionNumber: 2, gitSha: next });
   assert.deepEqual(calls, [{ threadId: 'thread', title: 'Saved' }]);
   const same = [];
   const shared = new SyntheticWorkload(same);
@@ -708,7 +713,7 @@ test('page-side save sees a provider that wraps codeFileChanges in value', async
   globalThis.document = { querySelectorAll: () => [{ '__reactFiber$test': { memoizedProps: props } }] };
   try {
     const result = await makeDurablePageAction({ type: 'save', title: 'Saved', expectedPaths: ['src/ours.ts'], expectedGitSha: base });
-    assert.deepEqual(result, { id: 'v', versionNumber: 2, gitSha: next });
+    assert.deepEqual(result, { threadId: 'thread', id: 'v', versionNumber: 2, gitSha: next });
     assert.equal(saved, 1);
   } finally { globalThis.document = prior; }
 });
@@ -1060,7 +1065,7 @@ test('page-side override save requires the pinned pointer and unchanged pending 
   const action = { type: 'save', title: 'Override', expectedPaths: [], expectedGitSha: base,
     overrideMake: { savedVersion: base, head } };
   try {
-    assert.deepEqual(await makeDurablePageAction(action), { id: 'v', versionNumber: 2, gitSha: next });
+    assert.deepEqual(await makeDurablePageAction(action), { threadId: 'thread', id: 'v', versionNumber: 2, gitSha: next });
     changes.changedFiles = [{ path: 'src/other.ts' }];
     assert.match((await makeDurablePageAction(action)).refused, /pending file set/);
     changes.changedFiles = [];
@@ -1099,9 +1104,10 @@ function firstVersionClient({ statuses, version = { id: 'version-id', versionNum
 }
 const working = flat({ 'src/App.tsx': '1'.repeat(40), 'package.json': '2'.repeat(40), 'src/probe.ts': '3'.repeat(40) });
 const beforeStatus = (overrides = {}) => ({ persistence: blank(), head, treeSource: 'sandbox-head', makeFlat: working,
-  workingFlat: working, workingTree: 'd'.repeat(40), makeTree: 'e'.repeat(40), ...overrides });
-const afterStatus = (tree = 'd'.repeat(40)) => ({ persistence: { ...state(), savedVersion: next }, head: next,
+  workingFlat: working, workingTree: treeOf(working), makeTree: 'e'.repeat(40), ...overrides });
+const afterStatus = (tree = treeOf(working)) => ({ persistence: { ...state(), savedVersion: next }, head: next,
   treeSource: 'saved-version', makeFlat: working, workingFlat: working, makeTree: tree, workingTree: tree });
+const savedAs = flat => ({ ...afterStatus(treeOf(flat)), makeFlat: flat, workingFlat: flat });
 
 test('first version saves the checked working tree and verifies the new baseline and tree', async () => {
   const { client, calls } = firstVersionClient({ statuses: [beforeStatus(), afterStatus()] });
@@ -1109,7 +1115,7 @@ test('first version saves the checked working tree and verifies the new baseline
   assert.deepEqual(calls.filter(call => call[0] === 'first'), [['first', true, []]]);
   assert.deepEqual({ first: result.firstVersion, sha: result.gitSha, previous: result.previousGitSha, since: result.since,
     head: result.sandboxHead, files: result.changedFiles, tree: result.tree, verification: result.verification },
-  { first: true, sha: next, previous: null, since, head, files: ['src/probe.ts'], tree: 'd'.repeat(40),
+  { first: true, sha: next, previous: null, since, head, files: ['src/probe.ts'], tree: treeOf(working),
     verification: 'first-version-clean-baseline; saved-tree-matched' });
 });
 
@@ -1162,7 +1168,7 @@ test('page-side first-version save requires Make to report no baseline', async (
   globalThis.document = { querySelectorAll: () => [{ '__reactFiber$test': { memoizedProps: props } }] };
   const action = { type: 'save', firstVersion: true, title: 'First', expectedPaths: [], expectedGitSha: null };
   try {
-    assert.deepEqual(await makeDurablePageAction(action), { id: 'v', versionNumber: 1, gitSha: next });
+    assert.deepEqual(await makeDurablePageAction(action), { threadId: 'thread', id: 'v', versionNumber: 1, gitSha: next });
     Object.assign(changes, { hasBaseline: true, baselineMakeVersionGitSha: next });
     assert.match((await makeDurablePageAction(action)).refused, /pending file set/);
     assert.match((await makeDurablePageAction({ ...action, firstVersion: false })).refused, /pending file set/);
@@ -1172,7 +1178,7 @@ test('page-side first-version save requires Make to report no baseline', async (
 
 // A checked version with a baseline: Make lists nothing under a dot folder such
 // as .figma-cli/, so the working copy's difference from the saved tree is the check.
-function checkedClient({ before, after = afterStatus(), drift = [state(), { ...state(), savedVersion: next }] } = {}) {
+function checkedClient({ before, after = savedAs(markerWorking), drift = [state(), { ...state(), savedVersion: next }] } = {}) {
   const { client, calls } = firstVersionClient({ statuses: [before, { ...after, persistence: { ...state(), savedVersion: next } }],
     version: { id: 'version-id', versionNumber: 9, gitSha: next }, drift });
   const durable = client._durable;
@@ -1255,12 +1261,12 @@ test('a checked version saves an unlisted path against the saved tree and verifi
   const [, action] = calls.find(call => call[0] === 'action');
   assert.deepEqual({ first: action.firstVersion, paths: action.expectedPaths, sha: action.expectedGitSha }, { first: undefined, paths: [], sha: base });
   assert.deepEqual({ previous: result.previousGitSha, files: result.changedFiles, tree: result.tree, verification: result.verification },
-    { previous: base, files: ['.figma-cli/project.json'], tree: 'd'.repeat(40), verification: 'saved-version-clean-baseline; saved-tree-matched' });
+    { previous: base, files: ['.figma-cli/project.json'], tree: treeOf(markerWorking), verification: 'saved-version-clean-baseline; saved-tree-matched' });
 });
 
 test('post-save waits within its deadline for the pending tracker to clear', async () => {
   const before = savedStatus();
-  const clean = { ...afterStatus(), makeFlat: markerWorking, workingFlat: markerWorking };
+  const clean = savedAs(markerWorking);
   const stale = { ...clean, persistence: { ...clean.persistence, pendingPaths: ['src/App.tsx'], pendingCount: 1 } };
   const { client } = checkedClient({ before, after: clean });
   const statuses = [before, stale, clean];
@@ -1273,7 +1279,7 @@ test('post-save waits within its deadline for the pending tracker to clear', asy
 
 test('post-save names the unsaved paths Make still lists at its deadline and reads with normal budgets', async () => {
   const before = savedStatus();
-  const clean = { ...afterStatus(), makeFlat: markerWorking, workingFlat: markerWorking };
+  const clean = savedAs(markerWorking);
   const edited = { ...clean, persistence: { ...clean.persistence, pendingPaths: ['src/App.tsx'], pendingCount: 1 } };
   const { client } = checkedClient({ before, after: edited });
   client.timeoutMs = 300;
@@ -2148,8 +2154,7 @@ test('settling a checked status accepts an unlisted planned path only at its ver
 test('checked save opted into Make-managed config accepts its differences but refuses mixed unrelated edits', async () => {
   const managed = '.figma/make/site.json';
   const working = new Map([...markerWorking, [managed, { mode: '100644', blob: '8'.repeat(40) }]]);
-  const good = checkedClient({ before: savedStatus({ workingFlat: working }),
-    after: { ...afterStatus(), makeFlat: markerWorking, workingFlat: markerWorking } });
+  const good = checkedClient({ before: savedStatus({ workingFlat: working }), after: savedAs(working) });
   const result = await good.client.saveCheckedVersion('Mode', ['.figma-cli/project.json'], { makeManaged: true });
   assert.deepEqual(result.changedFiles, ['.figma-cli/project.json']);
   const other = checkedClient({ before: savedStatus({ workingFlat: new Map([...working, ['src/other.ts', { mode: '100644', blob: '9'.repeat(40) }]]) }) });
@@ -2164,12 +2169,74 @@ test('checked save opted into Make-managed config accepts its differences but re
 test('save-version --first-version saves an expected Make-managed path and refuses an unexpected one', async () => {
   const managed = '.figma/make/site.json';
   const withManaged = new Map([...sinceFlat, [managed, { mode: '100644', blob: '6'.repeat(40) }]]);
-  const { client } = firstVersionClient({ statuses: [beforeStatus({ workingFlat: withManaged }), afterStatus()] });
+  const { client } = firstVersionClient({ statuses: [beforeStatus({ workingFlat: withManaged }), savedAs(withManaged)] });
   const result = await client.saveFirstVersion('First', [managed], { since });
   assert.deepEqual(result.changedFiles, [managed]);
   const unexpected = firstVersionClient({ statuses: [beforeStatus({ workingFlat: new Map([...withManaged, ['src/probe.ts', { mode: '100644', blob: '3'.repeat(40) }]]) })] });
   await assert.rejects(unexpected.client.saveFirstVersion('First', ['src/probe.ts'], { since }), /unrelated or missing.*\.figma\/make\/site\.json/);
   assert.equal(unexpected.calls.some(call => call[0] === 'first'), false);
+});
+
+// Make's listing shows no file modes, so every changed file is read as 100644,
+// but Make keeps an existing file's mode (live saves, 2026-12-28).
+const executable = '100755';
+const site = '.figma/make/site.json';
+const withModes = (contents, modes) => new Map(Object.entries(contents).map(([path, digit]) => [path, { mode: modes[path] ?? '100644', blob: digit.repeat(40) }]));
+const baseModes = { 'src/App.tsx': executable, 'package.json': executable, [site]: executable };
+const firstBase = withModes({ 'src/App.tsx': '1', 'package.json': '2', [site]: '7' }, baseModes);
+const edited = { 'src/App.tsx': '4', 'package.json': '2', [site]: '6', 'src/new.ts': '3' };
+const firstSave = async (saved, { fresh = saved, from = firstBase, read = withModes(edited, { 'package.json': executable }) } = {}) => {
+  const { client } = firstVersionClient({ statuses: [
+    beforeStatus({ makeFlat: from, workingFlat: read, workingTree: treeOf(read) }),
+    { ...savedAs(saved), workingFlat: fresh, workingTree: treeOf(fresh) }] });
+  const reader = client._sandboxGit();
+  client._sandboxGit = () => ({ ...reader, flatten: async () => from });
+  return client.saveFirstVersion('First', [site, 'src/App.tsx', 'src/new.ts'], { since });
+};
+
+test('a first save is verified when edited files keep their mode and new files are 100644, and names the misread modes', async () => {
+  const kept = withModes(edited, baseModes);
+  const result = await firstSave(kept);
+  assert.deepEqual(result.modeOnly, [site, 'src/App.tsx']);
+  assert.deepEqual([result.tree, result.verification], [treeOf(kept), 'first-version-clean-baseline; saved-tree-matched']);
+  // A file that has always been 100644 stays so, and nothing was misread.
+  const plain = withModes(edited, {});
+  const all = await firstSave(plain, { from: withModes({ 'src/App.tsx': '1', 'package.json': '2', [site]: '7' }, {}), read: plain });
+  assert.deepEqual([all.tree, all.modeOnly], [treeOf(plain), undefined]);
+});
+
+test('a first save with any other difference stays unverified', async () => {
+  const kept = withModes(edited, baseModes);
+  const change = (path, entry) => new Map([...kept, [path, entry]]);
+  for (const [name, saved, fresh] of [
+    ['every edited file lowered to 100644', withModes(edited, { 'package.json': executable })],
+    ['one edited file lowered to 100644', change('src/App.tsx', { mode: '100644', blob: '4'.repeat(40) })],
+    ['other content in the page file', change('src/App.tsx', { mode: executable, blob: '8'.repeat(40) })],
+    ['other content in the site settings', change(site, { mode: executable, blob: '8'.repeat(40) })],
+    ['a new file that is not 100644', change('src/new.ts', { mode: executable, blob: '3'.repeat(40) })],
+    ['an unchanged file with another mode', change('package.json', { mode: '100644', blob: '2'.repeat(40) })],
+    ['an extra file', change('.figma/make/dev.json', { mode: executable, blob: '9'.repeat(40) })],
+    ['a missing file', new Map([...kept].filter(([path]) => path !== 'src/new.ts'))],
+    ['a working copy that moved on', kept, change('src/new.ts', { mode: '100644', blob: '8'.repeat(40) })],
+  ]) {
+    await assert.rejects(firstSave(saved, { fresh }), error => error.version?.versionNumber === 1 &&
+      error.message.includes(`saved tree ${treeOf(saved)} differs from the checked working tree ${treeOf(kept)}`), name);
+  }
+});
+
+test('make mode team and solo use the same rule when the site settings changed too', async () => {
+  const marker = '.figma-cli/project.json';
+  const plain = new Map([...sinceFlat, [site, { mode: executable, blob: '7'.repeat(40) }]]);
+  const team = new Map([...plain, [marker, markerWorking.get(marker)]]);
+  for (const [from, to] of [[plain, team], [team, plain]]) {
+    const read = new Map([...to, [site, { mode: '100644', blob: '6'.repeat(40) }]]);
+    const kept = new Map([...to, [site, { mode: executable, blob: '6'.repeat(40) }]]);
+    const save = saved => checkedClient({ before: savedStatus({ makeFlat: from, workingFlat: read, workingTree: treeOf(read) }),
+      after: savedAs(saved) })
+      .client.saveCheckedVersion('Mode', [marker], { makeManaged: true });
+    assert.deepEqual((await save(kept)).modeOnly, [site]);
+    await assert.rejects(save(read), /differs from the checked working tree/);
+  }
 });
 
 test('a checked save reports the created version when focus-emulation cleanup fails after createVersion', async () => {

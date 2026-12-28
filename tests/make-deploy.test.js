@@ -114,6 +114,12 @@ class FakeMake {
     this.installing = false;
     this.clientWrote = new Set();
     this.parentsOf = new Map();
+    this.entries = new Set();
+  }
+  // Make's own version list and chat, as make-comment-entry.js reads them.
+  async commentEntryStatus() {
+    this.calls.push(['comments']);
+    return { state: this.entries.has(this.savedVersion) ? 'present' : 'missing', versionId: `id-${this.version}`, versionNumber: this.version, gitSha: this.savedVersion };
   }
   land() {
     if (!this.installing) return;
@@ -403,7 +409,9 @@ class FakeMake {
       error.version = { ...version, previousGitSha: null };
       throw error;
     }
-    return { ...version, title, verification: 'saved-version-clean-baseline; saved-tree-matched' };
+    if (!this.hooks.noEntry) this.entries.add(this.savedVersion);
+    const commentEntry = { state: this.hooks.noEntry ? 'missing' : 'present', versionId: version.versionId, versionNumber: version.versionNumber, gitSha: version.gitSha };
+    return { ...version, title, commentEntry, verification: 'saved-version-clean-baseline; saved-tree-matched' };
   }
   async reloadPage() {
     this.calls.push(['reload']);
@@ -2244,6 +2252,37 @@ describe('make deploy recovery', () => {
     assert.match(verified.verification, /fresh-sandbox-verified/);
     assert.deepEqual(s.p.tags(), ['make-deploy/0']);
     assert.equal(s.make.calls.filter(([kind]) => kind === 'save').length, 1);
+  });
+
+  it('says in the receipt and the last line whether comments work, and verify only reads that', async t => {
+    const s = setup(t);
+    landChange(s);
+    s.make.hooks.noEntry = true;
+    const plan = await deployPlan(s.make, s.opts, s.deps);
+    const applied = await deployApply(s.make, { ...s.opts, planPath: plan.planPath }, s.deps);
+    assert.equal(applied.outcome, 'ok', 'a missing entry never fails a good deploy');
+    assert.equal(applied.makeAfter.commentEntry.state, 'missing');
+    assert.match(applied.summary, new RegExp(`Comments: OFF for new comments\\..*version 4\\..*make comments repair --file ${KEY}$`));
+    assert.equal(readReceipt(applied.receiptPath).makeAfter.commentEntry.state, 'missing');
+    s.make.entries.add(s.make.savedVersion);
+    const verified = await deployVerify(s.make, { ...s.opts, receiptPath: applied.receiptPath }, s.deps);
+    assert.match(verified.summary, /Comments: on\. The Make chat has the entry for version 4/);
+    assert.equal(readReceipt(applied.receiptPath).makeAfter.commentEntry.state, 'present');
+    assert.equal(s.make.calls.filter(([kind]) => kind === 'save').length, 1);
+  });
+
+  it('verify after an uncertain save finds the version ID and says that its entry is missing', async t => {
+    const s = setup(t);
+    landChange(s);
+    const plan = await deployPlan(s.make, s.opts, s.deps);
+    s.make.hooks.save = 'uncertain';
+    let receiptPath;
+    await assert.rejects(deployApply(s.make, { ...s.opts, planPath: plan.planPath }, s.deps), error => { receiptPath = error.receiptPath; return true; });
+    s.make.hooks.save = null;
+    const verified = await deployVerify(s.make, { ...s.opts, receiptPath }, s.deps);
+    assert.deepEqual({ id: verified.makeAfter.versionId, number: verified.makeAfter.versionNumber, comments: verified.makeAfter.commentEntry.state },
+      { id: 'id-4', number: 4, comments: 'missing' });
+    assert.match(verified.summary, /Comments: OFF/);
   });
 
   it('keeps a version Make created but did not confirm, and verify confirms it', async t => {

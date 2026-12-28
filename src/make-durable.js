@@ -60,8 +60,9 @@ export async function makeDurablePageAction(action) {
       return { refused: 'Make version or pending file set changed before createVersion.' };
     }
     if (sandboxSet.size !== 1 || threads.size !== 1) throw new Error('Make version function or thread is absent or ambiguous.');
-    const version = await [...sandboxSet][0].createVersion({ threadId: [...threads][0], title: action.title });
-    return { id: version?.id, versionNumber: version?.versionNumber, gitSha: version?.gitSha };
+    const [threadId] = threads;
+    const version = await [...sandboxSet][0].createVersion({ threadId, title: action.title });
+    return { threadId, id: version?.id, versionNumber: version?.versionNumber, gitSha: version?.gitSha };
   }
   if (vfsSet.size !== 1) throw new Error('Make client VFS is absent or ambiguous.');
   const vfs = [...vfsSet][0];
