@@ -19,11 +19,12 @@ export function unsavedEdits(status) {
   return contentDiff(status.workingFlat, status.makeFlat, path => isMakeManaged(path) || unread(path));
 }
 
-// Every path a reload would drop: those Make lists as pending, less the
-// entries proven saved, plus those that differ by content. With the tab's
-// content read (make status) only a stale entry is proven saved; without it
-// (deploy, make mode) a saved checkpoint addition is, as savedBaseline takes
-// it. null when the status carries neither.
+// Pending paths and inventoried content differences for status, deploy and
+// mode warnings. Make-managed config is omitted by unsavedEdits, so callers
+// guarding a reload must compare saved and working content directly. With
+// tab content read (make status) only a stale entry is proven saved; without
+// it (deploy, make mode) a saved checkpoint addition is, as savedBaseline
+// takes it. null when the status carries neither.
 export function unsavedPaths(status) {
   const listed = Array.isArray(status?.persistence?.pendingPaths) ? status.persistence.pendingPaths : [];
   const known = status?.workingFlat instanceof Map && status?.makeFlat instanceof Map;
