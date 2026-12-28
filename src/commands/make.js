@@ -12,7 +12,7 @@ import { driftExitCode, digest } from '../make-drift.js';
 import { contentPending } from '../make-checkpoint.js';
 import { buildStatus, checkWriteMode, linkedRepo, MODE_CODES, parseMarker, readGithub, recordLinkedRepo, refuseMarkerPaths,
   PROJECT_MARKER, repoName, statusExitCode } from '../make-project.js';
-import { addMarkerState, describeCopy } from '../make-marker-state.js';
+import { addMarkerState, describeCopy, unsavedStatusLine } from '../make-marker-state.js';
 import { CONFIRM_FLAG, runModeChange } from '../make-mode.js';
 import { DEPLOY_CODES, deployAbort, deployApply, deployPlan, deployResume, deployVerify } from '../make-deploy.js';
 import { deployStatus, formatDeployStatus } from '../make-deploy-status.js';
@@ -254,7 +254,8 @@ target(make.command('status').description('Read-only project status: Make saved 
       console.log(`Make ${result.fileKey}: ${m.mode || 'unknown'} mode, saved ${m.savedVersion || 'none'}, pending ${m.pendingCount ?? 'unknown'}`);
       console.log(`Tree ${m.tree} (${m.treeSource}), working copy ${m.workingTree}, ${m.files} files, ${m.excluded.length} excluded (${m.excludeSource})`);
       if (m.latestAiVersion) console.log(`Latest AI-turn version ${m.latestAiVersion.versionNumber} (${m.latestAiVersion.gitSha})${m.baselineFromAiTurn ? ', the saved baseline' : ''}`);
-      if (m.unsavedPaths.length) console.log(`${m.savedVersionReadable === false ? 'Differs from the sandbox commit, not from the unreadable saved version' : 'Unsaved by content'}: ${m.unsavedPaths.slice(0, 20).join(', ')}${m.unsavedPaths.length > 20 ? ` and ${m.unsavedPaths.length - 20} more` : ''}`);
+      const unsavedLine = unsavedStatusLine(m.unsavedPaths);
+      if (unsavedLine) console.log(unsavedLine);
       if (result.marker) console.log(`Marker ${PROJECT_MARKER}: tab ${describeCopy(result.marker.tab)}; sandbox ${describeCopy(result.marker.sandbox)}; saved ${describeCopy(result.marker.saved)}; ${result.marker.agree === null ? 'agreement unknown' : result.marker.agree ? 'agree' : 'DIFFER'}`);
       console.log(`Mode: ${result.mode.mode}${result.mode.repo ? ` (${result.mode.repo})` : ''}${result.mode.reason ? `: ${result.mode.reason}` : ''}`);
       console.log(describeCommentEntry(result.comments, client.fileKey));

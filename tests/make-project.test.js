@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gitBlobSha } from '../src/git-tree.js';
-import { addMarkerState } from '../src/make-marker-state.js';
+import { addMarkerState, unsavedStatusLine } from '../src/make-marker-state.js';
 import { buildStatus, checkWriteMode, detectMode, differingPaths, lfsMatcher, linkedRepo, linkStorePath, parseMarker, readGithub,
   recordLinkedRepo, relationOf, requireWritableMode, statusExitCode, treeOf, workingFlat } from '../src/make-project.js';
 
@@ -21,26 +21,34 @@ describe('a tab that lost its saved version', () => {
     makeFlat: flat({ 'src/App.tsx': 'old' }), workingFlat: flat({ 'src/App.tsx': 'saved' }), headFlat: flat({ 'src/App.tsx': 'old' }),
     lfsPaths: [], isLfs: () => false, excluded: [], ...extra });
   const status = value => buildStatus({ fileKey: KEY, make: value, marker: parseMarker(null, KEY) });
+  const report = value => addMarkerState(status(value), { make: value, vfsMarker: null, fileKey: KEY });
 
   it('says the unsaved list is not trustworthy and asks for a reload by the person', () => {
-    const lost = status(make({ treeSource: 'sandbox-head', savedMissing: true }));
+    const lost = report(make({ treeSource: 'sandbox-head', savedMissing: true }));
     assert.equal(lost.make.savedVersionReadable, false);
+    assert.equal(lost.make.unsavedPaths, null);
+    assert.equal(unsavedStatusLine(lost.make.unsavedPaths), 'Unsaved paths: unknown until the Make tab is reloaded');
     const line = lost.attention.find(item => item.includes('cannot be read from this tab'));
     assert.match(line, /older sandbox commit .* may all be saved already.*nobody has unsaved edits.*reload that tab/);
     assert.doesNotMatch(lost.attention.join('\n'), /working copy differs from its saved tree/);
     assert.equal(lost.ok, false);
-    const unknown = status(make({ persistence: null, treeSource: 'sandbox-head' }));
+    const unknown = report(make({ persistence: null, treeSource: 'sandbox-head' }));
     assert.equal(unknown.make.savedVersionReadable, false);
+    assert.equal(unknown.make.unsavedPaths, null);
     assert.match(unknown.attention.join('\n'), /saving mode or pending state is unavailable\..*reload that tab/);
   });
 
   it('stays quiet for a readable saved version and for a file that was never saved', () => {
-    const readable = status(make());
+    const readable = report(make());
     assert.equal(readable.make.savedVersionReadable, true);
+    assert.deepEqual(readable.make.unsavedPaths, ['src/App.tsx']);
+    assert.equal(unsavedStatusLine(readable.make.unsavedPaths), 'Unsaved by content: src/App.tsx');
     assert.doesNotMatch(readable.attention.join('\n'), /reload that tab/);
     assert.match(readable.attention.join('\n'), /working copy differs from its saved tree/);
-    const never = status(make({ persistence: { ...state, hasBaseline: false, savedVersion: null }, treeSource: 'sandbox-head' }));
+    const never = report(make({ persistence: { ...state, hasBaseline: false, savedVersion: null }, treeSource: 'sandbox-head' }));
     assert.equal(never.make.savedVersionReadable, null);
+    assert.deepEqual(never.make.unsavedPaths, ['src/App.tsx']);
+    assert.equal(unsavedStatusLine(never.make.unsavedPaths), 'Unsaved by content: src/App.tsx');
     assert.doesNotMatch(never.attention.join('\n'), /reload that tab/);
     assert.match(never.attention.join('\n'), /working copy differs from its saved tree/);
   });
@@ -254,9 +262,11 @@ describe('make status', () => {
       const both = report({ vfs: Buffer.from('{"a":1}'), markerBytes: Buffer.from('{"b":2}'), working: new Map([...saved, ...flat({ 'src/App.tsx': 'b' })]) });
       assert.match(both.attention.at(-1), /Both copies differ from Make's saved version.*Make holds 1 unsaved path\(s\) \["src\/App\.tsx"\] that a reload would drop; name them in the report\. Stop here and report this to a repo admin, with the hashes above/);
       assert.doesNotMatch(both.attention.at(-1), /close the Make file/);
-      const unknown = report({ vfs: null, treeSource: 'sandbox-head' });
+      const unknown = report({ vfs: null, treeSource: 'sandbox-head', working: new Map([...saved, ...flat({ 'src/App.tsx': 'b' })]) });
       assert.deepEqual(unknown.marker.saved, { present: null });
-      assert.match(unknown.attention.at(-1), /the saved version is unknown.*cannot tell which copy is right\. No unsaved path was found by content\. Stop here and report this/);
+      assert.equal(unknown.make.unsavedPaths, null);
+      assert.match(unknown.attention.at(-1), /the saved version is unknown.*cannot tell which copy is right\. What Make holds unsaved could not be read\. Stop here and report this/);
+      assert.doesNotMatch(unknown.attention.at(-1), /src\/App\.tsx/);
       const agreeing = report({ treeSource: 'sandbox-head' });
       assert.equal(agreeing.marker.agree, true, 'an unknown saved copy leaves agreement to the tab and the sandbox');
       assert.deepEqual(agreeing.attention, []);

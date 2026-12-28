@@ -396,8 +396,9 @@ GitHub. It reports:
     "sandbox-head"`). An unreadable sandbox `.git` fails the status (exit 1).
     `savedVersionReadable` is `false` when Make names a saved version this tab
     cannot read, or its saving state is unavailable: a tab left open while the
-    site was published can be in that state. `unsavedPaths` then compares with
-    the sandbox commit and may list saved work. Check that nobody has unsaved
+    site was published can be in that state. `unsavedPaths` is then `null`, since
+    comparing with the sandbox commit could list saved work as unsaved. The text
+    status says the paths are unknown until reload. Check that nobody has unsaved
     edits in the tab, reload it and run status again; the CLI never reloads it.
   - The newest AI-turn version, since an AI turn saves every pending edit.
   - `unsavedPaths`: the paths the working copy holds unsaved **by content** (the
@@ -405,7 +406,9 @@ GitHub. It reports:
     never-read paths left out). Unlike Make's own list it shows dot-folder paths
     and lockfiles, but not an edit only the open tab holds so far (that one is in
     `pendingPaths`). A tab reload drops both: check `pendingPaths` and
-    `unsavedPaths` together; the marker attention line lists both.
+    `unsavedPaths` together; the marker attention line lists both unless a named
+    saved version is unreadable. An unreadable saved version makes `unsavedPaths` `null`
+    and the marker attention line says the unsaved paths are unknown.
 - **Marker copies**, `marker: { tab, sandbox, saved, agree }`: Make keeps three
   copies of `.figma-cli/project.json`: the open tab's own file store (`tab`, the
   client VFS), the sandbox's working copy (`sandbox`) and the saved version
