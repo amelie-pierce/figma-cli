@@ -198,12 +198,12 @@ after the files it vouches for are confirmed; a deploy writes it alone at its
 plan position, as before. A failure after a batch's first write, a
 cleanup failure after a complete batch included, reports `completedWrites` (read
 back equal) and `uncertainWrites` (may have landed); nothing is retried or
-continued inside the batch. When that failure came after Make accepted the
-writes, all four commands read the batch back once, in a fresh read-only
-operation: only when the client VFS and the sandbox hold every file's target and
-Make lists it does the command go on to its save; otherwise it stops with what
-each file held. `make write` and `make delete` still write one file
-per call.
+continued inside the batch. When the failure carries a batch tracker and the
+last check saw no editor or tree mismatch, these commands read the batch
+back once, in a fresh read-only operation: only when the client VFS and the
+sandbox hold every file's target and Make lists it does the command go on to
+its save; otherwise it stops with what each file held. `make write` and
+`make delete` still write one file per call.
 A new file must sit below an existing top-level folder: the write proves
 absence by listing an existing ancestor folder, never the project root (it starts at
 the nearest folder the file tree shows, so a new folder costs no 5 s timeouts), so a
@@ -406,16 +406,15 @@ GitHub. It reports:
     never-read paths left out). Unlike Make's own list it shows dot-folder paths
     and lockfiles, but not an edit only the open tab holds so far (that one is in
     `pendingPaths`). A tab reload drops both: check `pendingPaths` and
-    `unsavedPaths` together; the marker attention line lists both unless a named
-    saved version is unreadable. An unreadable saved version makes `unsavedPaths` `null`
-    and the marker attention line says the unsaved paths are unknown.
+    `unsavedPaths` together; the marker attention line lists both when the saved
+    version is readable. Otherwise it says the unsaved paths are unknown.
 - **Marker copies**, `marker: { tab, sandbox, saved, agree }`: Make keeps three
   copies of `.figma-cli/project.json`: the open tab's own file store (`tab`, the
   client VFS), the sandbox's working copy (`sandbox`) and the saved version
   (`saved`). Each of `tab` and `sandbox` is `{ present: false }` or `{ present:
   true, bytes, sha256, blob }`; `saved` is `{ present, blob }`, identified by its
   git hash only (the saved tree records no size), or `{ present:
-  null }` when Make has no saved version to compare with (an unreadable tab copy is
+  null }` when Make has no readable saved version to compare with (an unreadable tab copy is
   `{ present: null, error }` and an `attention` item; the status still completes).
   `blob` is the git hash, comparable across all three.
   Sizes and hashes only: the marker's content is never printed. `agree` is `true`
@@ -1197,10 +1196,14 @@ package the library imports at runtime, with the exact range from the kit's
 them in the change report, and refuse a different major version in any
 dependency field (including peer and optional) before any write. A release
 whose library also runs on an older major says so in its `VENDOR.json`, for
-example `"compat": { "react": "18.3.0" }`: an app on React 18.3 or later 18.x
-then keeps its own pin, and a lower one (`^18.2.0`, `^18`) is refused with the
+example `"compat": { "react": "18.3.0" }`. From release 7.1.5 onward,
+`compat.react` must state a React 18 floor no higher than 18.3.0 and the
+release's React dependency range must be `^19.x.y`; releases through 7.1.4
+retain their existing rules. An app on React 18.3 or later 18.x then keeps its
+own pin, and a lower one (`^18.2.0`, `^18`) is refused with the
 pin to use. Without `compat` only the manifest range counts. A package
-pinned only as a peer is still added to `dependencies`, at the higher range. The client also accepts releases published in the older direct-source
+pinned only as a peer is still added to `dependencies`, at the higher range.
+The client also accepts releases published in the older direct-source
 layout (7.0.0), only in that exact manifest shape; those carry no
 dependencies. After an interrupted, unsaved release, use
 `--version X.Y.Z --resume`; it checks every pending path and byte before

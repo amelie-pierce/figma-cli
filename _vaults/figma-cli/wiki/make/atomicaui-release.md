@@ -39,15 +39,13 @@ and the manifest key set is exact (`validateManifest`), so a compound range or a
 new manifest field is refused by every installed figma-cli. New release data
 travels in the vendored `VENDOR.json`, whose unknown keys are ignored
 (`vendorManifest`, `src/make-drift.js:22`). `compat` is the first such key
-(Added 2026-12-28): `{ "react": "18.3.0" }` is the lowest version, on an older
-major, that the release also runs on. Before releasing 7.1.5 or later, the kit's
-`VENDOR.json` must carry `compat.react` with a React 18 floor no higher than
-18.3.0, and the release's react range must be `^19.x.y`; releases through
-7.1.4 keep their existing rules.
-`releaseCompat` accepts only React and checks it at release and at install;
+(Added 2026-12-28); the [release contract](../../../../REFERENCE.md#atomicaui-site-releases-and-installs)
+defines its React range and floor.
+`releaseCompat` accepts only React; `buildRelease` checks the floor at release
+creation and installation parses the key again.
 `mergeDependencies` then keeps an app pin on that major whose floor is at least
-it, copies a peer-only pin into `dependencies`, and refuses a pin below the
-stable floor with the version to pin. An older figma-cli ignores the key and
+the compatibility floor, copies a peer-only pin into `dependencies`, and
+refuses a pin below the stable floor with the version to pin. An older figma-cli ignores the key and
 still refuses React 18.
 
 An interrupted solo `add` or `upgrade` can resume with the exact `--file`,
