@@ -1,0 +1,21 @@
+tests/make-comment-entry.test.js
+  s_4b3bf72d3c9dbe::t_f226526b899036 181-185,193,206-208
+src/make-comment-entry.js
+  s_4b3bf72d3c9dbe::t_f226526b899036 361
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "43b3e644f9c5e2fe8e21a26f769f1fc6655a1020",
+  "prompts": {},
+  "sessions": {
+    "s_4b3bf72d3c9dbe": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bbbe-dcee-7183-a356-fbab6b52d4e2",
+        "model": "gpt-6-sol"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    }
+  }
+}
