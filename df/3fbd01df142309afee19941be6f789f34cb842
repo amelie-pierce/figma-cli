@@ -1,0 +1,30 @@
+src/make-marker-state.js
+  s_24015b80841c86::t_242a6d3652c392 102
+  s_24015b80841c86::t_e7c153fd94e8d7 95-100,106-107,112
+src/commands/make.js
+  s_24015b80841c86::t_e7c153fd94e8d7 15,257-258
+REFERENCE.md
+  s_24015b80841c86::t_f343fe4f6fe045 409-410
+  s_24015b80841c86::t_405ae3291b0f21 399-401,411
+tests/make-project.test.js
+  s_24015b80841c86::t_d3fa8f60496b3b 7,24,27,29-30,35,37,42,44-45,48,50-51,265,267-269
+_vaults/figma-cli/wiki/make/status.md
+  s_24015b80841c86::t_405ae3291b0f21 20
+  s_24015b80841c86::t_f343fe4f6fe045 48
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "df3fbd01df142309afee19941be6f789f34cb842",
+  "prompts": {},
+  "sessions": {
+    "s_24015b80841c86": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bd70-bbff-7df2-9e07-b9e7aceffed7",
+        "model": "gpt-6-sol"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    }
+  }
+}
