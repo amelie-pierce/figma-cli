@@ -43,7 +43,31 @@ export async function makeDurablePageAction(action) {
     if (fiber?.sibling) fibers.push(fiber.sibling);
     if (fiber?.child) fibers.push(fiber.child);
   }
+  if (action.type === 'save' && action.protectedFiles?.length && vfsSet.size !== 1) {
+    return { refused: `Make could not read back ${JSON.stringify(action.protectedFiles[0].path)} before createVersion.` };
+  }
+  if (action.type !== 'save' && vfsSet.size !== 1) throw new Error('Make client VFS is absent or ambiguous.');
+  const vfs = [...vfsSet][0];
+  // Current Make exposes async fetchEntry; a cache-only lookup cannot prove
+  // absence. Keep the old lookup for clients that predate this API. Do not
+  // fall back after a fetch failure, which could hide an unreadable file.
+  const readContent = async path => {
+    let entry;
+    if (typeof vfs.fetchEntry === 'function') entry = await vfs.fetchEntry(path);
+    else if (typeof vfs.getFileEntryByPath === 'function') entry = await vfs.getFileEntryByPath(path);
+    else throw new Error('Make client VFS file lookup is unsupported.');
+    if (entry == null) return null;
+    const content = await entry.asyncContents;
+    if (typeof content !== 'string') throw new Error(`Make client VFS entry is not a text file: ${path}`);
+    return content;
+  };
   if (action.type === 'save') {
+    for (const { path, expectedContent } of action.protectedFiles || []) {
+      let current;
+      try { current = await readContent(`/${path}`); }
+      catch { return { refused: `Make could not read back ${JSON.stringify(path)} before createVersion.` }; }
+      if (current !== expectedContent) return { refused: `Make client VFS content changed at ${JSON.stringify(path)} before createVersion.` };
+    }
     const unique = [...new Set(pendingStates.map(state => JSON.stringify(state)))];
     const current = pendingStates[0];
     // Without a baseline Make lists no pending files; the caller compared the
@@ -64,36 +88,19 @@ export async function makeDurablePageAction(action) {
     const version = await [...sandboxSet][0].createVersion({ threadId, title: action.title });
     return { threadId, id: version?.id, versionNumber: version?.versionNumber, gitSha: version?.gitSha };
   }
-  if (vfsSet.size !== 1) throw new Error('Make client VFS is absent or ambiguous.');
-  const vfs = [...vfsSet][0];
   const path = `/${action.path}`;
-  // Current Make exposes async fetchEntry; a cache-only lookup cannot prove
-  // absence. Keep the old lookup for clients that predate this API. Do not
-  // fall back after a fetch failure, which could hide an unreadable file.
-  const readContent = async () => {
-    let entry;
-    if (typeof vfs.fetchEntry === 'function') entry = await vfs.fetchEntry(path);
-    else if (typeof vfs.getFileEntryByPath === 'function') entry = await vfs.getFileEntryByPath(path);
-    else throw new Error('Make client VFS file lookup is unsupported.');
-    if (entry == null) return null;
-    // fetchEntry also returns directories. Neither those nor binary/unknown
-    // entries may be treated as absent or passed to a text write/delete guard.
-    const content = await entry.asyncContents;
-    if (typeof content !== 'string') throw new Error(`Make client VFS entry is not a text file: ${path}`);
-    return content;
-  };
   if (action.type === 'read') {
-    const content = await readContent();
+    const content = await readContent(path);
     return { exists: content !== null, content };
   }
   if (action.type === 'write') {
-    const current = await readContent();
+    const current = await readContent(path);
     if (current !== action.expectedContent) return { refused: 'Make client VFS content changed before write.' };
     await vfs.writeFile(path, action.content);
     return { accepted: true };
   }
   if (action.type === 'delete') {
-    const current = await readContent();
+    const current = await readContent(path);
     if (current !== action.expectedContent) return { refused: 'Make client VFS content changed before delete.' };
     await vfs.deleteFile(path);
     return { accepted: true };
