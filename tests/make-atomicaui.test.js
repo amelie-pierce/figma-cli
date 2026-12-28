@@ -7,7 +7,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, statSync }
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildRelease, DEFAULT_PART_BASE64_BYTES, downloadRelease, getBytes, installRelease, installedStatus, nextPatch, vendorEdits,
-  planBreakingFixes, releaseDependencies } from '../src/make-atomicaui.js';
+  mergeDependencies, planBreakingFixes, releaseCompat, releaseDependencies } from '../src/make-atomicaui.js';
 import { findProvider, installSoloRelease, installTeamRelease, providerCandidates, prepareTeamBranch, releaseAtomicaui, requireClean, teamChangeReport,
   verifyAtomicauiRelease } from '../src/commands/make-atomicaui.js';
 import { gitBlobSha } from '../src/git-tree.js';
@@ -75,7 +75,8 @@ function staleKit(extra = new Map(), pendingPaths = []) {
     projectStatus: async () => contentStatus(state, saved, files, kit.vfs),
     files: async () => [...files.keys()].map(path => ({ kind: 'file', path })),
     ...remoteReader(files, []),
-    writeDurableBatch(items, options) { return batchThrough(this, items, options); },
+    writeDurableBatchConfirmed(items, options) { return batchThrough(this, items, options); },
+    writeDurableConfirmed(...args) { return this.writeDurable(...args); },
     writeDurable: async (path, content) => {
       kit.writes.push(path); files.set(path, Buffer.from(content));
       state.pendingPaths = [...new Set([...state.pendingPaths, path])].sort(); state.pendingCount = state.pendingPaths.length;
@@ -150,7 +151,8 @@ function releasePage() {
     projectStatus: async () => contentStatus(page.state, page.saved, files, page.vfs),
     files: async () => [...files.keys()].map(path => ({ kind: 'file', path })),
     inventoryVendor: async () => ({ inventory, contents, state: structuredClone(page.state) }),
-    writeDurableBatch(items, options) { return batchThrough(this, items, options); },
+    writeDurableBatchConfirmed(items, options) { return batchThrough(this, items, options); },
+    writeDurableConfirmed(...args) { return this.writeDurable(...args); },
     writeDurable: async (path, content) => {
       files.set(path, Buffer.from(content));
       page.vfs.set(path, Buffer.from(content));
@@ -359,6 +361,87 @@ test('dependency discovery ignores documentation and type-only imports while fol
   assert.throws(() => releaseDependencies(Buffer.from('{}'), [['lib/broken.ts', Buffer.from('import {')]]), /Cannot inspect AtomicAUI imports in lib\/broken.ts/);
 });
 
+test('a release that also runs on React 18.3 keeps an 18.3 app pin and refuses anything lower', () => {
+  const merge = (pkg, compat = { react: '18.3.0' }) => ({ changes: mergeDependencies(pkg, { react: '^19.0.0' }, compat), pkg });
+  for (const field of ['dependencies', 'devDependencies', 'optionalDependencies']) for (const pin of ['18.3.0', '18.3.1', '^18.3.0', '~18.3.1']) {
+    assert.deepEqual(merge({ [field]: { react: pin } }), { changes: [], pkg: { [field]: { react: pin } } }, `${field} ${pin}`);
+  }
+  assert.deepEqual(merge({ peerDependencies: { react: '18.3.1' } }), { changes: [{ name: 'react', from: null, to: '18.3.1' }],
+    pkg: { peerDependencies: { react: '18.3.1' }, dependencies: { react: '18.3.1' } } });
+  for (const pin of ['18.2.0', '^18.2.0', '~18.2.0', '^18', '18.x']) for (const field of ['dependencies', 'peerDependencies']) {
+    const pkg = { [field]: { react: pin } };
+    assert.throws(() => merge(pkg), error => error.message.includes(`${field} pins ${pin}`) && /Pin react \^18\.3\.0 there/.test(error.message) &&
+      /Nothing was changed/.test(error.message));
+    assert.deepEqual(pkg, { [field]: { react: pin } });
+  }
+  for (const pin of ['17.0.2', '^16.14.0', '^20.0.0', 'latest', '^18.3.0 || ^19.0.0']) {
+    assert.throws(() => merge({ dependencies: { react: pin } }), /needs react \^19\.0\.0.*different major version/, pin);
+  }
+  assert.throws(() => merge({ dependencies: { react: '18.3.1' }, peerDependencies: { react: '17.0.2' } }), /peerDependencies pins 17\.0\.2/);
+});
+
+test('without compat React 18.3 is refused, and compat changes nothing for React 19 or an app without React', () => {
+  for (const pin of ['18.3.1', '^18.3.0']) for (const field of ['dependencies', 'peerDependencies']) {
+    assert.throws(() => mergeDependencies({ [field]: { react: pin } }, { react: '^19.0.0' }), /different major version/);
+  }
+  for (const pkg of [{ dependencies: { react: '^19.0.0' } }, { dependencies: { react: '19.2.0' } }, { peerDependencies: { react: '^19.1.0' } },
+    { peerDependencies: { react: '^19.0.0' } }, { dependencies: { react: '^19' } }, {}]) {
+    const plain = structuredClone(pkg), compat = structuredClone(pkg);
+    assert.deepEqual(mergeDependencies(compat, { react: '^19.0.0' }, { react: '18.3.0' }), mergeDependencies(plain, { react: '^19.0.0' }));
+    assert.deepEqual(compat, plain);
+  }
+});
+
+test('compat is read from VENDOR.json, checked, and never becomes a manifest key', () => {
+  const vendor = value => Buffer.from(JSON.stringify(value));
+  assert.deepEqual(releaseCompat(vendor({ files: [] })), {});
+  assert.deepEqual(releaseCompat(vendor({ compat: { react: '18.3.0' } })), { react: '18.3.0' });
+  for (const compat of [null, [], 'react', { react: '^18.3.0' }, { react: '18.3' }, { react: 18 }, { '../react': '18.3.0' }]) {
+    assert.throws(() => releaseCompat(vendor({ compat })), /Invalid AtomicAUI release compat/);
+  }
+  const { contents, release } = fixture();
+  const build = compat => {
+    const next = new Map(contents);
+    next.set('VENDOR.json', vendor({ ...JSON.parse(contents.get('VENDOR.json')), compat }));
+    const inventory = new Map([...next].map(([path, bytes]) => [path, { path, bytes: bytes.length, sha256: hash(bytes) }]));
+    return buildRelease({ contents: next, inventory, kitPackage: KIT_PACKAGE, version: '7.0.0' });
+  };
+  assert.deepEqual(Object.keys(build({ react: '18.3.0' }).manifest), Object.keys(release.manifest));
+  assert.throws(() => build({ react: '>=18.3.0' }), /Invalid AtomicAUI release compat/);
+});
+
+// The fixture's release, as one whose library needs React ^19 and also runs on 18.3.
+function react18Payload(compat = { react: '18.3.0' }) {
+  const { payload } = fixture();
+  const files = new Map(payload.files);
+  files.set('VENDOR.json', Buffer.from(JSON.stringify({ ...JSON.parse(files.get('VENDOR.json')), ...(compat ? { compat } : {}) })));
+  return { ...payload, files, manifest: { ...payload.manifest, dependencies: { ...payload.manifest.dependencies, react: '^19.0.0' } } };
+}
+const reactApp = pkg => new Map([
+  ['src/main.tsx', Buffer.from("import App from './App'\n<App />\n")],
+  ['package.json', Buffer.from(JSON.stringify(pkg))],
+]);
+
+test('solo add on React 18.3 keeps the pin, copies a peer-only pin, and refuses 18.2 or no compat before any write', async () => {
+  const pinned = soloMake(reactApp({ dependencies: { react: '^18.3.1' } }));
+  const result = await installSoloRelease(pinned.client, react18Payload(), { mode: 'add' });
+  assert.equal(JSON.parse(pinned.files.get('package.json')).dependencies.react, '^18.3.1');
+  assert.equal(result.report.dependencies.some(change => change.name === 'react'), false);
+  assert.deepEqual(JSON.parse(pinned.files.get('src/vendor/atomic-aui/VENDOR.json')).compat, { react: '18.3.0' });
+
+  const peer = soloMake(reactApp({ peerDependencies: { react: '18.3.1' } }));
+  await installSoloRelease(peer.client, react18Payload(), { mode: 'add' });
+  assert.equal(JSON.parse(peer.files.get('package.json')).dependencies.react, '18.3.1');
+
+  for (const [pin, compat, message] of [['^18.2.0', { react: '18.3.0' }, /Pin react \^18\.3\.0 there/], ['18.3.1', null, /different major version/]]) {
+    const app = reactApp({ dependencies: { react: pin } });
+    const before = new Map(app);
+    const refused = soloMake(app);
+    await assert.rejects(installSoloRelease(refused.client, react18Payload(compat), { mode: 'add' }), message);
+    assert.deepEqual(refused.files, before);
+  }
+});
+
 test('compact release serves only archive parts, manifest, sidecar and latest pointer', async () => {
   const { contents, release } = fixture('7.0.1');
   const paths = [...release.output.keys()].sort();
@@ -463,7 +546,8 @@ test('fake Make client receives an immutable release folder and one exact save',
     files: async () => [...files.keys()].map(path => ({ kind: 'file', path })),
     ...remoteReader(files, remoteBatches),
     inventoryVendor: async () => ({ inventory, contents, state }),
-    writeDurableBatch(items, options) { return batchThrough(this, items, options); },
+    writeDurableBatchConfirmed(items, options) { return batchThrough(this, items, options); },
+    writeDurableConfirmed(...args) { return this.writeDurable(...args); },
     writeDurable: async (path, content, { expectedSha256 } = {}) => {
       assert.ok(expectedSha256 == null);
       assert.ok(path.startsWith('public/atomicaui/'), path);
@@ -498,7 +582,8 @@ test('an older release keeps its folder but leaves latest.json at the newest rel
     files: async () => [...files.keys()].map(path => ({ kind: 'file', path })),
     ...remoteReader(files, remoteBatches),
     inventoryVendor: async () => ({ inventory, contents, state }),
-    writeDurableBatch(items, options) { return batchThrough(this, items, options); },
+    writeDurableBatchConfirmed(items, options) { return batchThrough(this, items, options); },
+    writeDurableConfirmed(...args) { return this.writeDurable(...args); },
     writeDurable: async (path, content, { expectedSha256 } = {}) => {
       assert.equal(expectedSha256 || null, files.has(path) ? hash(files.get(path)) : null);
       written.push(path); files.set(path, Buffer.from(content)); return { changed: true };
@@ -574,7 +659,8 @@ test('interrupted release keeps a matching part, rewrites a mismatched part and 
     files: async () => [...files.keys()].map(path => ({ kind: 'file', path })),
     ...remoteReader(files, remoteBatches),
     inventoryVendor: async () => ({ inventory, contents, state }),
-    writeDurableBatch(items, options) { return batchThrough(this, items, options); },
+    writeDurableBatchConfirmed(items, options) { return batchThrough(this, items, options); },
+    writeDurableConfirmed(...args) { return this.writeDurable(...args); },
     writeDurable: async (path, content, { expectedSha256 } = {}) => {
       assert.equal(expectedSha256 || null, files.has(path) ? hash(files.get(path)) : null);
       writes.push(path); files.set(path, Buffer.from(content));
@@ -615,7 +701,8 @@ test('fake solo Make client writes provider, stylesheet, sass, dependencies and 
     files: async () => [...files.keys()].map(path => ({ kind: 'file', path })),
     read: async path => ({ content: files.get(path).toString(), sha256: hash(files.get(path)) }),
     readRemoteFiles: async paths => new Map(paths.map(path => [path, { content: files.get(path).toString(), sha256: hash(files.get(path)) }])),
-    writeDurableBatch(items, options) { return batchThrough(this, items, options); },
+    writeDurableBatchConfirmed(items, options) { return batchThrough(this, items, options); },
+    writeDurableConfirmed(...args) { return this.writeDurable(...args); },
     writeDurable: async (path, content, { expectedSha256, vendorTreeFallback } = {}) => {
       assert.equal(expectedSha256 || null, files.has(path) ? hash(files.get(path)) : null);
       assert.equal(vendorTreeFallback, path.startsWith('src/vendor/atomic-aui/'));
@@ -721,7 +808,8 @@ test('solo add resumes only exact pending release files and saves them once', as
       return { contents, inventory: new Map([...contents].map(([path, bytes]) =>
         [path, { bytes: bytes.length, sha256: hash(bytes) }])), state };
     },
-    writeDurableBatch(items, options) { return batchThrough(this, items, options); },
+    writeDurableBatchConfirmed(items, options) { return batchThrough(this, items, options); },
+    writeDurableConfirmed(...args) { return this.writeDurable(...args); },
     writeDurable: async (path, content, { expectedSha256, vendorTreeFallback } = {}) => {
       assert.equal(expectedSha256 || null, files.has(path) ? hash(files.get(path)) : null);
       assert.equal(vendorTreeFallback, path.startsWith('src/vendor/atomic-aui/'));
@@ -797,7 +885,8 @@ function soloMake(files, pendingPaths = [], saved = new Map(files)) {
     readRemoteFiles: async paths => new Map(paths.map(path => [path, { content: files.get(path).toString(), sha256: hash(files.get(path)) }])),
     inventoryVendor: async () => vendorScan(),
     readSaved: async paths => new Map(paths.map(path => [path, saved.has(path) ? saved.get(path).toString() : null])),
-    writeDurableBatch(items, options) { return batchThrough(this, items, options); },
+    writeDurableBatchConfirmed(items, options) { return batchThrough(this, items, options); },
+    writeDurableConfirmed(...args) { return this.writeDurable(...args); },
     writeDurable: async (path, content, { expectedSha256 } = {}) => {
       assert.equal(expectedSha256 || null, files.has(path) ? hash(files.get(path)) : null);
       writes.push(path); files.set(path, Buffer.from(content)); touch(path);
@@ -1174,7 +1263,8 @@ function soloProviderClient(files) {
     files: async () => [...files.keys()].map(path => ({ kind: 'file', path })),
     read: async path => ({ content: files.get(path).toString(), sha256: hash(files.get(path)) }),
     readRemoteFiles: async paths => new Map(paths.map(path => [path, { content: files.get(path).toString(), sha256: hash(files.get(path)) }])),
-    writeDurableBatch(items, options) { return batchThrough(this, items, options); },
+    writeDurableBatchConfirmed(items, options) { return batchThrough(this, items, options); },
+    writeDurableConfirmed(...args) { return this.writeDurable(...args); },
     writeDurable: async (path, content) => { files.set(path, Buffer.from(content)); return { changed: true }; },
     saveVersion: async (_title, paths) => { saves.push(paths); return { versionNumber: 4, gitSha: 'b'.repeat(40) }; },
     inventoryVendor: async () => {
@@ -1309,7 +1399,8 @@ test('a release writes its files in batches of at most 25 in output order, with 
     files: async () => [...files.keys()].map(path => ({ kind: 'file', path })),
     ...remoteReader(files, remoteBatches),
     inventoryVendor: async () => ({ inventory, contents, state }),
-    writeDurableBatch(items, options) { return batchThrough(this, items, options); },
+    writeDurableBatchConfirmed(items, options) { return batchThrough(this, items, options); },
+    writeDurableConfirmed(...args) { return this.writeDurable(...args); },
     writeDurable: async (path, content, { expectedSha256, releaseAsset } = {}) => {
       assert.equal(expectedSha256 || null, files.has(path) ? hash(files.get(path)) : null);
       assert.equal(releaseAsset, true);

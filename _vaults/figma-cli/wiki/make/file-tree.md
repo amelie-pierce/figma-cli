@@ -1,7 +1,7 @@
 ---
 title: Make file-tree row classification
 description: How the DOM-only Make file tree tells file rows from folder rows, across the older and current Make layouts, and what still refuses.
-date: 2026-12-15
+date: 2026-12-28
 ---
 
 # Make file-tree row classification
@@ -21,6 +21,20 @@ The older file marker is tried first, so the older layout reads as before. A row
 The editor read path's ancestor check in `src/make-client.js:258` refuses an ancestor row that carries either file marker.
 
 Tests: `tests/make-tree.test.js` runs the real page script against a fake DOM in both layouts (`layout: 'legacy' | 'current'`) and refuses rows with both or no controls in each (`rowControls`). The fake answers only the exact selectors the script uses, so a new selector must be added to the fixture deliberately.
+
+## Rows that mount late (Added 2026-12-28)
+
+"Make file tree is incomplete: missing or overlapping virtualized rows" can be a
+reading fault, not a changed tree. After a folder click the list can grow before
+React mounts all its rows. `scanTree` used to continue its pass from such a
+half-mounted viewport; the next scroll step went past the missing rows and the
+finished scan had a gap. The expand action now waits until the viewport is fully
+mounted (`fullyMounted`), and a pass that still sees missing rows starts again
+from the top. A tree check after a write also re-reads once on this error
+(`TREE_UNSETTLED`), then fails closed. Reproduced only against the fake DOM
+(`tests/make-tree.test.js`); that this is what stopped the live writes of
+2026-12-28 is UNVERIFIED. Callers no longer depend on it: see
+[write-cost.md](write-cost.md), "Confirmed batches".
 
 ## Not yet verified in the current layout
 

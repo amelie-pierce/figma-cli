@@ -15,6 +15,34 @@ const blob = text => gitBlobSha(Buffer.from(text));
 const sha = c => c.repeat(40);
 const flat = files => new Map(Object.entries(files).map(([path, text]) => [path, { mode: '100644', blob: blob(text) }]));
 
+describe('a tab that lost its saved version', () => {
+  const state = { mode: 'git', hasBaseline: true, savedVersion: sha('a'), pendingPaths: [], pendingCount: 0, isLoading: false, error: false };
+  const make = (extra = {}) => ({ persistence: state, treeSource: 'saved-version', savedMissing: false, head: sha('b'), makeTree: sha('c'),
+    makeFlat: flat({ 'src/App.tsx': 'old' }), workingFlat: flat({ 'src/App.tsx': 'saved' }), headFlat: flat({ 'src/App.tsx': 'old' }),
+    lfsPaths: [], isLfs: () => false, excluded: [], ...extra });
+  const status = value => buildStatus({ fileKey: KEY, make: value, marker: parseMarker(null, KEY) });
+
+  it('says the unsaved list is not trustworthy and asks for a reload by the person', () => {
+    const lost = status(make({ treeSource: 'sandbox-head', savedMissing: true }));
+    assert.equal(lost.make.savedVersionReadable, false);
+    const line = lost.attention.find(item => item.includes('cannot be read from this tab'));
+    assert.match(line, /older sandbox commit .* may all be saved already.*nobody has unsaved edits.*reload that tab/);
+    assert.equal(lost.ok, false);
+    const unknown = status(make({ persistence: null, treeSource: 'sandbox-head' }));
+    assert.equal(unknown.make.savedVersionReadable, false);
+    assert.match(unknown.attention.join('\n'), /saving mode or pending state is unavailable\..*reload that tab/);
+  });
+
+  it('stays quiet for a readable saved version and for a file that was never saved', () => {
+    const readable = status(make());
+    assert.equal(readable.make.savedVersionReadable, true);
+    assert.doesNotMatch(readable.attention.join('\n'), /reload that tab/);
+    const never = status(make({ persistence: { ...state, hasBaseline: false, savedVersion: null }, treeSource: 'sandbox-head' }));
+    assert.equal(never.make.savedVersionReadable, null);
+    assert.doesNotMatch(never.attention.join('\n'), /reload that tab/);
+  });
+});
+
 describe('team marker and mode detection', () => {
   it('detects solo, team, ambiguous and invalid modes', () => {
     assert.equal(detectMode(parseMarker(null, KEY)).mode, 'solo');

@@ -53,6 +53,7 @@ below (see the figma-make-team skill); never run git or gh writes yourself.
 | **Local library edits** | `status` lists `localEdits`, or the upgrade refuses with local AtomicAUI edits. Someone changed the library by hand; those changes go back as installed (through a reviewed pull request) or into the library itself, never into the upgrade. |
 | **Release not on the site** | The download is refused with HTTP 200 `text/html` (or 404): the release is not published yet. The kit owner still has to Unpublish/Publish the kit site. Do not retry from anywhere else. |
 | **Unsaved or foreign work** | The clone has unsaved changes outside the library, or the upgrade branch has work it did not make. Save or set it aside through the figma-make-team skill first. |
+| **React too old** | The upgrade refuses React. A release that also runs on React 18.3 keeps an app's 18.3 pin; below that it says which version to pin. "A different major version" means this release does not run on the app's React. The React change is the person's decision and its own pull request; never edit the pin just to get past the refusal. |
 | **Major dependency change or breaking notes** | The result lists breaking changes or dependency changes the person did not expect. Show them; they decide. |
 | **Deploy refusal** | Any `DEPLOY_*` code. Explain it (figma-make-team skill table) and stop; never work around it. |
 | **Uncertain deploy save** | `DEPLOY_SAVE_UNCERTAIN`: only `--verify <receipt>`; never deploy again before verify answers. |

@@ -202,14 +202,34 @@ function validateDependencies(dependencies) {
 const floor = match => [match[1], match[2], match[3]].map(part => /^\d+$/.test(part || '') ? Number(part) : 0);
 const line = match => match[1] === '0' ? `0.${match[2] ?? 'x'}` : match[1];
 
-export function mergeDependencies(pkg, dependencies = {}) {
+// The lowest version of a package, on an older major than the release range,
+// that the release also runs on: VENDOR.json `compat`, { "react": "X.Y.Z" }.
+// It lives there because installed copies of figma-cli refuse a manifest with
+// a key they do not know. Absent means the release range alone decides.
+export function releaseCompat(vendorBytes) {
+  const compat = parseJson(vendorBytes, 'AtomicAUI VENDOR.json')?.compat;
+  if (compat === undefined) return {};
+  if (!compat || typeof compat !== 'object' || Array.isArray(compat) ||
+      Object.entries(compat).some(([name, lowest]) => !PACKAGE_NAME.test(name) || typeof lowest !== 'string' || !VERSION.test(lowest))) {
+    throw new Error('Invalid AtomicAUI release compat.');
+  }
+  return compat;
+}
+
+export function mergeDependencies(pkg, dependencies = {}, compat = {}) {
   validateDependencies(dependencies);
   const changes = [];
   const order = (left, right) => left[0] - right[0] || left[1] - right[1] || left[2] - right[2];
   for (const [name, range] of Object.entries(dependencies)) {
     const want = RELEASE_RANGE.exec(range);
+    const lowest = Object.hasOwn(compat, name) ? VERSION.exec(compat[name]) : null;
     const pins = DEPENDENCY_FIELDS.filter(key => typeof pkg[key]?.[name] === 'string').map(field => {
       const current = pkg[field][name], have = APP_RANGE.exec(current.trim());
+      if (have && lowest && line(have) !== line(want) && line(have) === line(lowest)) {
+        if (order(floor(have), floor(lowest)) >= 0) return { field, current, floor: floor(have), compatible: true };
+        throw new Error(`AtomicAUI runs on ${name} ${compat[name]} or later, but package.json ${field} pins ${current}, which allows an older version. ` +
+          `Pin ${name} ^${compat[name]} there, then run this again. Nothing was changed.`);
+      }
       if (!have || line(have) !== line(want)) {
         throw new Error(`AtomicAUI needs ${name} ${range}, but package.json ${field} pins ${current}, a different major version. Nothing was changed.`);
       }
@@ -217,13 +237,14 @@ export function mergeDependencies(pkg, dependencies = {}) {
     });
     const installed = pins.find(pin => pin.field !== 'peerDependencies');
     if (installed) {
+      if (installed.compatible) continue;
       if (order(installed.floor, floor(want)) >= 0) continue;
       pkg[installed.field][name] = range;
       changes.push({ name, from: installed.current, to: range });
       continue;
     }
     const peer = pins[0];
-    const to = peer && order(peer.floor, floor(want)) > 0 ? peer.current : range;
+    const to = peer && (peer.compatible || order(peer.floor, floor(want)) > 0) ? peer.current : range;
     pkg.dependencies = { ...pkg.dependencies, [name]: to };
     changes.push({ name, from: null, to });
   }
@@ -238,6 +259,7 @@ export function buildRelease({ inventory, contents, kitPackage, version: release
   const vendorBytes = contents.get('VENDOR.json');
   if (!vendorBytes) throw new Error('Kit VENDOR.json is missing.');
   const vendor = vendorManifest(vendorBytes, ATOMICAUI_ROOT);
+  releaseCompat(vendorBytes);
   if (inventory.size !== vendor.files.size + 1) throw new Error('Kit vendor tree has extra or missing files.');
   const files = new Map([['VENDOR.json', vendorBytes]]);
   for (const [path, item] of vendor.files) {

@@ -1138,6 +1138,45 @@ export class MakeClient {
     });
   }
 
+  // writeDurableBatch, then, when it stopped after its first write, one fresh
+  // read-only confirmDurableBatch over the whole batch, as writeDurableConfirmed
+  // does for one file. Only when the client VFS and the sandbox both hold every
+  // file's target, and Make's tracker lists them, is the batch reported written.
+  // Anything else keeps the error, with every file now read back as landed in
+  // completedWrites. Nothing is written again.
+  async writeDurableBatchConfirmed(items, options = {}) {
+    try { return await this.writeDurableBatch(items, options); }
+    catch (error) {
+      if (!error.batchWritesStarted || !error.batchTracker) throw error;
+      const deletes = new Set(items.filter(item => item.delete === true).map(item => item.path));
+      if ((error.observed ?? []).some(view => view.editor === 'different' ||
+          view.tree === (deletes.has(view.path) ? 'present' : 'absent'))) throw error;
+      const attempted = new Map([...error.completedWrites, ...error.uncertainWrites].map(write => [write.path, write]));
+      let views;
+      try { views = await this.confirmDurableBatch(items, { tracker: error.batchTracker }); }
+      catch (readError) {
+        error.message += ` The read-back after it also failed: ${readError.message}`;
+        throw error;
+      }
+      const resultOf = item => {
+        const write = attempted.get(item.path);
+        const target = item.delete === true ? null : sha256(item.content);
+        // Never attempted, yet at its target: it held the content before the batch.
+        if (!write) return { fileKey: this.fileKey, path: item.path, changed: false, sha256: target, verification: 'unchanged' };
+        return { fileKey: this.fileKey, path: item.path, changed: true, beforeSha256: write.beforeSha256, sha256: target,
+          ...(target === null ? {} : { bytes: Buffer.byteLength(item.content) }), backupPath: write.backupPath,
+          verification: 'vfs-sandbox-matched-after-uncertain-write', uncertainCause: error.message, persistence: 'pending-version' };
+      };
+      if (views.every(view => view.confirmed)) return items.map(resultOf);
+      const landed = new Set(views.filter(view => view.confirmed).map(view => view.path));
+      error.completedWrites = items.filter(item => attempted.has(item.path) && landed.has(item.path)).map(resultOf);
+      error.uncertainWrites = [...attempted.values()].filter(write => !landed.has(write.path));
+      const odd = views.find(view => !view.confirmed);
+      error.message += ` Read-back after it: ${odd.path} client VFS ${odd.vfs}, sandbox ${odd.sandbox}.`;
+      throw error;
+    }
+  }
+
   // Several sandbox files in one operation, without listing the file tree:
   // the caller has already proven they exist. Returns path -> { content, sha256 }.
   readRemoteFiles(paths) {

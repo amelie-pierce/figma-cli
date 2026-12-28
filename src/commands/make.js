@@ -254,7 +254,7 @@ target(make.command('status').description('Read-only project status: Make saved 
       console.log(`Make ${result.fileKey}: ${m.mode || 'unknown'} mode, saved ${m.savedVersion || 'none'}, pending ${m.pendingCount ?? 'unknown'}`);
       console.log(`Tree ${m.tree} (${m.treeSource}), working copy ${m.workingTree}, ${m.files} files, ${m.excluded.length} excluded (${m.excludeSource})`);
       if (m.latestAiVersion) console.log(`Latest AI-turn version ${m.latestAiVersion.versionNumber} (${m.latestAiVersion.gitSha})${m.baselineFromAiTurn ? ', the saved baseline' : ''}`);
-      if (m.unsavedPaths.length) console.log(`Unsaved by content: ${m.unsavedPaths.slice(0, 20).join(', ')}${m.unsavedPaths.length > 20 ? ` and ${m.unsavedPaths.length - 20} more` : ''}`);
+      if (m.unsavedPaths.length) console.log(`${m.savedVersionReadable === false ? 'Differs from the sandbox commit, not from the unreadable saved version' : 'Unsaved by content'}: ${m.unsavedPaths.slice(0, 20).join(', ')}${m.unsavedPaths.length > 20 ? ` and ${m.unsavedPaths.length - 20} more` : ''}`);
       if (result.marker) console.log(`Marker ${PROJECT_MARKER}: tab ${describeCopy(result.marker.tab)}; sandbox ${describeCopy(result.marker.sandbox)}; saved ${describeCopy(result.marker.saved)}; ${result.marker.agree === null ? 'agreement unknown' : result.marker.agree ? 'agree' : 'DIFFER'}`);
       console.log(`Mode: ${result.mode.mode}${result.mode.repo ? ` (${result.mode.repo})` : ''}${result.mode.reason ? `: ${result.mode.reason}` : ''}`);
       console.log(describeCommentEntry(result.comments, client.fileKey));

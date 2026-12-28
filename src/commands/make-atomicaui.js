@@ -10,7 +10,7 @@ import { listenNotice } from '../lavish-listen.js';
 import { digest, vendorManifest } from '../make-drift.js';
 import { contentPending } from '../make-checkpoint.js';
 import { ATOMICAUI_ROOT, ATOMICAUI_SITE, RELEASE_ROOT, buildRelease, changeReport, downloadRelease,
-  compareVersions, installRelease, installedStatus, latestRelease, mergeDependencies, nextPatch, planBreakingFixes, vendorEdits, version } from '../make-atomicaui.js';
+  compareVersions, installRelease, installedStatus, latestRelease, mergeDependencies, nextPatch, planBreakingFixes, releaseCompat, vendorEdits, version } from '../make-atomicaui.js';
 
 const format = value => `${JSON.stringify(value, null, 2)}\n`;
 const decode = bytes => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
@@ -113,7 +113,7 @@ export async function releaseAtomicaui(client, { requestedVersion, breakingChang
     if (pending.some(item => batchBarred(item.path))) throw new Error('AtomicAUI release output holds a file that is never written in a batch.');
     for (const chunk of chunkBatch(pending)) {
       try {
-        for (const result of await client.writeDurableBatch(chunk)) {
+        for (const result of await client.writeDurableBatchConfirmed(chunk)) {
           if (result.changed) { completed.push(result.path); completedSet.add(result.path); }
         }
       } catch (error) {
@@ -209,7 +209,7 @@ function localProvider(root) {
 }
 const providerNote = path => `AtomicAUI's provider is already rendered in ${path}, so src/main.tsx was not wrapped in a second one.`;
 
-function providerChanges(main, pkg, dependencies, { providerAt = null } = {}) {
+function providerChanges(main, pkg, release, { providerAt = null } = {}) {
   const mainPath = 'src/main.tsx';
   let nextMain = main;
   const notes = [];
@@ -225,7 +225,7 @@ function providerChanges(main, pkg, dependencies, { providerAt = null } = {}) {
       .replace('<App />', '<AuiIdentityProvider brand="atomic" theme="light"><App /></AuiIdentityProvider>');
   }
   const packageValue = JSON.parse(pkg);
-  const added = mergeDependencies(packageValue, dependencies);
+  const added = mergeDependencies(packageValue, release.manifest.dependencies, releaseCompat(release.files.get('VENDOR.json')));
   const hasSass = packageValue.dependencies?.sass || packageValue.devDependencies?.sass;
   if (!hasSass) {
     packageValue.devDependencies = { ...packageValue.devDependencies, sass: '^1.89.0' };
@@ -349,11 +349,11 @@ export async function installTeamRelease(directory, release, { mode, pinned = fa
     'Listing the app source').split('\n').filter(Boolean));
   const trunkProvider = findProvider(new Map(trunkSources.map(path => [path, fixes.get(path)?.content ?? showAt(ctx, ORIGIN_TRUNK, path)])));
   report.dependencies = providerChanges(fixes.get('src/main.tsx')?.content ?? trunkMain, fixes.get('package.json')?.content ?? trunkPackage,
-    release.manifest.dependencies, { providerAt: trunkProvider }).dependencies;
+    release, { providerAt: trunkProvider }).dependencies;
   const started = prepareTeamBranch(ctx, { mode, manifest: release.manifest });
   if (installedStatus(vendorDir).localEdits.length) throw new Error('AtomicAUI project changed after starting the branch; install refused.');
   const wiring = providerChanges(fixes.get('src/main.tsx')?.content || readFileSync(join(root, 'src/main.tsx'), 'utf8'),
-    fixes.get('package.json')?.content || readFileSync(join(root, 'package.json'), 'utf8'), release.manifest.dependencies,
+    fixes.get('package.json')?.content || readFileSync(join(root, 'package.json'), 'utf8'), release,
     { providerAt: findProvider(new Map([...fixes].map(([path, entry]) => [path, entry.content]))) || localProvider(root) });
   for (const note of wiring.notes) ctx.warn(`note: ${note}`);
   installRelease(root, release);
@@ -453,7 +453,7 @@ export async function installSoloRelease(client, release, { mode, resume = false
   }
   for (const [path, entry] of fixes) if (sources.has(path)) sources.set(path, entry.content);
   const wiring = providerChanges(fixes.get('src/main.tsx')?.content ?? await baseContent('src/main.tsx'),
-    fixes.get('package.json')?.content ?? await baseContent('package.json'), release.manifest.dependencies,
+    fixes.get('package.json')?.content ?? await baseContent('package.json'), release,
     { providerAt: findProvider(sources) });
   for (const note of wiring.notes) console.error(`note: ${note}`);
   report.dependencies = wiring.dependencies;
@@ -466,7 +466,7 @@ export async function installSoloRelease(client, release, { mode, resume = false
   }
   const writes = [...pendingSet];
   const write = async (path, content, expectedSha256, vendorTreeFallback = false) => {
-    const result = await client.writeDurable(path, content, { expectedSha256, vendorTreeFallback });
+    const result = await client.writeDurableConfirmed(path, content, { expectedSha256, vendorTreeFallback });
     if (result.changed) writes.push(path);
   };
   // Files go in the order given, consecutive ones through batched operations of
@@ -482,7 +482,7 @@ export async function installSoloRelease(client, release, { mode, resume = false
     },
     batch: async chunk => {
       try {
-        for (const result of await client.writeDurableBatch(chunk)) if (result.changed) writes.push(result.path);
+        for (const result of await client.writeDurableBatchConfirmed(chunk)) if (result.changed) writes.push(result.path);
       } catch (error) {
         for (const done of error.completedWrites ?? []) if (done.changed !== false) writes.push(done.path);
         throw error;

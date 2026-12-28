@@ -15,6 +15,10 @@ date: 2026-12-28
 - **Working tree.** Every file under the project root is re-hashed. A blob equal to the saved tree keeps that mode; anything else takes `100644` (`src/make-project.js:137`). Live, both scratch and Hinge working trees equalled their saved/head trees. For an edited file that mode is a guess, so this SHA can differ from the saved one by mode alone. A non-deploy save check reconstructs the expected modes from the base tree (`treeWithBaseModes`, `src/make-client.js`); status, deploy and drift still use the working-tree estimate.
 - **Hashing** matches `git hash-object` and `git write-tree`, including git's tree order where a folder sorts as `name/` (`src/git-tree.js:34`, tests `tests/make-git-tree.test.js`).
 
+## A tab that lost its saved version (Added 2026-12-28)
+
+A kit tab left open across a site Publish reported a saved version whose commit its sandbox did not hold, then no saving state at all, and a long unsaved list; reloading that tab fixed it (one live case, 2026-12-28; why Make does this is UNVERIFIED). `projectStatus` falls back to the sandbox HEAD's tree when the saved commit is missing (`savedMissing`) or the state is unavailable, so `unsavedPaths` then compares with an older commit. `buildStatus` now reports `savedVersionReadable: false` and an attention line that asks the person to check for unsaved edits, reload that tab and run again (`RELOAD_TAB`, `src/make-project.js`); a refused durable write without a saving state says the same. Nothing reloads a tab automatically, because a reload drops unsaved edits.
+
 ## Project-root inventory
 
 `inventoryProject` lists the `code` root through the bridge (`src/make-client.js:745`). The bridge allows `code` for `fs/dir/list` only (`src/make-rpc.js:113`).

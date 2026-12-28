@@ -131,6 +131,12 @@ and its port); `CLI_SRC` is the `src` folder next to the `src/index.js` it runs.
    fallback's combined `VENDOR.json` (recipe "Fallback"), which moves
    `source.commit` to NEW and records the guides.
 
+The kit's `VENDOR.json` may carry `"compat": { "react": "18.3.0" }`: the lowest
+React on an older major the library runs on, while the kit's own react range stays
+`^19`. The helper keeps the key; never drop it or put it in the release manifest.
+Adding it or changing it is a kit change the person approves first, backed by a
+run of the library on that version. `release` refuses anything but `X.Y.Z`.
+
 ## Phase 4: write and save
 
 Sync path:
@@ -180,6 +186,11 @@ Tell the person exactly this, then wait for their word:
 > show 404 for about a minute. **Update kit** and **Publish kit** do not rebuild the site.
 
 ## Phase 8: hosted check (read-only)
+
+A kit tab left open across the Publish click can read wrong: `make status` says the
+saved version cannot be read, or lists long "unsaved" differences. Nothing is lost.
+Check nobody has unsaved edits in it, reload only that tab (recipe "Reload") and run
+status again before trusting it.
 
 Replay the release with the CLI's client (recipe "Hosted release"): `latest.json`
 names X.Y.Z with the `manifestSha256` from verify-release, and the download checks
