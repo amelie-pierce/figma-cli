@@ -175,6 +175,17 @@ async function treeDOMAction(action) {
       }
     }
   }
+  function coversViewport({ rows, viewport, contentHeight }) {
+    return Math.min(...rows.map(row => row.top)) <= viewport.scrollTop + 1 &&
+      Math.max(...rows.map(row => row.top + row.height)) >= Math.min(contentHeight, viewport.scrollTop + viewport.clientHeight) - 1;
+  }
+  // After a click React can grow the list before it mounts every row of the new
+  // layout: rows are then missing at the end of the viewport or between others.
+  function fullyMounted(state) {
+    const ordered = [...state.rows].sort((a, b) => a.top - b.top);
+    return coversViewport(state) && ordered.every((row, index) => !index ||
+      Math.abs(row.top - ordered[index - 1].top - ordered[index - 1].height) <= 1);
+  }
   const state = await stableInspect();
   if (action.type === 'scroll') {
     state.viewport.scrollTop = action.top;
@@ -184,12 +195,7 @@ async function treeDOMAction(action) {
     for (;;) {
       await new Promise((resolve) => setTimeout(resolve, 40));
       const next = await stableInspect();
-      const first = Math.min(...next.rows.map(row => row.top));
-      const last = Math.max(...next.rows.map(row => row.top + row.height));
-      if (first <= next.viewport.scrollTop + 1 &&
-          last >= Math.min(next.contentHeight, next.viewport.scrollTop + next.viewport.clientHeight) - 1) {
-        return snapshot(next);
-      }
+      if (coversViewport(next)) return snapshot(next);
       if (Date.now() >= deadline) throw new Error('Make file tree did not render the requested viewport.');
     }
   }
@@ -227,17 +233,18 @@ async function treeDOMAction(action) {
     let next = await stableInspect();
     // Make marks the folder expanded at once but fills its children lazily over
     // the filesystem bridge. Wait (bounded by action.waitMs) until the folder
-    // shows expanded and the content grew; on the cap, return what is there.
+    // shows expanded, the content grew and its rows are mounted; on the cap,
+    // return what is there.
     if (action.type === 'expand' && action.waitMs > 0) {
       const until = Date.now() + action.waitMs;
       for (;;) {
         const clicked = next.rows.find((candidate) => candidate.top === row.top && candidate.name === row.name);
-        if ((clicked?.expanded === true && next.contentHeight > state.contentHeight) || Date.now() >= until) break;
+        if ((clicked?.expanded === true && next.contentHeight > state.contentHeight && fullyMounted(next)) || Date.now() >= until) break;
         await new Promise((resolve) => setTimeout(resolve, 50));
         next = await stableInspect();
       }
     }
-    return snapshot(next);
+    return { ...snapshot(next), mounted: fullyMounted(next) };
   }
   if (action.type !== 'snapshot') throw new Error('Unknown Make tree action.');
   return snapshot(state);
@@ -325,9 +332,11 @@ async function scanTree(transport, { deadline, maxEntries, targetPath }) {
         // Without a target, an expand only adds rows below the folder. When the
         // click's own re-read shows exactly that, keep what lies above it and
         // continue this pass from the new rows instead of restarting from the
-        // top (which made a scan O(folders x rows)). Anything else restarts.
+        // top (which made a scan O(folders x rows)). Anything else restarts,
+        // a viewport with rows still missing included: the next scroll step
+        // would pass them and the finished scan would have a gap.
         const clicked = after?.rows?.find(candidate => candidate.top === folderAction.row.top);
-        if (!targetPath && after && Number.isFinite(after.contentHeight) && after.contentHeight > contentHeight &&
+        if (!targetPath && after?.mounted && Number.isFinite(after.contentHeight) && after.contentHeight > contentHeight &&
             clicked?.name === folderAction.row.name && clicked.kind === 'folder' && clicked.expanded === true) {
           for (const top of [...observed.keys()]) if (top >= folderAction.row.top) observed.delete(top);
           contentHeight = after.contentHeight;
@@ -352,7 +361,9 @@ async function scanTree(transport, { deadline, maxEntries, targetPath }) {
   }
 }
 
-const TREE_CHANGED = /Make file tree changed (?:before the requested action|during traversal)\./;
+// Read-only and transient: the tree moved, or its rows were not all mounted,
+// while it was being read. Never a verdict about what was written.
+const TREE_UNSETTLED = /Make file tree (?:changed (?:before the requested action|during traversal)|is incomplete: (?:missing or overlapping|final) virtualized rows)/;
 
 // The one change a write or delete may make to the rendered tree: the written
 // paths appear (with their new ancestor folders), the removed paths vanish (with
@@ -426,9 +437,10 @@ async function scanAfterChange(transport, options) {
   try {
     result = await scanTree(transport, settings);
   } catch (error) {
-    if (!TREE_CHANGED.test(error.message)) throw error;
+    if (!TREE_UNSETTLED.test(error.message)) throw error;
     // A write or delete may change folders between the read and a guarded DOM
-    // click. Re-read once, then accept only the exact path and its ancestors.
+    // click, or leave rows unmounted for a moment. Re-read once, then accept
+    // only the exact path and its ancestors.
     result = await scanTree(transport, settings);
   }
   checkChangedTree(expectedChange, result.entries, result.rows);

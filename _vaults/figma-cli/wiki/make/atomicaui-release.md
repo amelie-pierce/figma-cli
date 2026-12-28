@@ -1,7 +1,7 @@
 ---
 title: AtomicAUI kit-hosted releases
 description: Immutable site payloads and the boundary with vendor exchange.
-date: 2026-10-16
+date: 2026-12-28
 ---
 
 # AtomicAUI kit-hosted releases
@@ -33,6 +33,20 @@ library imports; add and upgrade merge them into the app `package.json`
 without lowering a pin and refuse another major version before writing
 (`src/make-atomicaui.js`, `mergeDependencies`).
 Import discovery: `src/make-atomicaui.js:137`; regression: `tests/make-atomicaui.test.js:107`.
+
+A release dependency range is one exact, caret or tilde version (`RELEASE_RANGE`),
+and the manifest key set is exact (`validateManifest`), so a compound range or a
+new manifest field is refused by every installed figma-cli. New release data
+travels in the vendored `VENDOR.json`, whose unknown keys are ignored
+(`vendorManifest`, `src/make-drift.js:22`). `compat` is the first such key
+(Added 2026-12-28); the [release contract](../../../../REFERENCE.md#atomicaui-site-releases-and-installs)
+defines its React range and floor.
+`releaseCompat` accepts only React; `buildRelease` checks the floor at release
+creation and installation parses the key again.
+`mergeDependencies` then keeps an app pin on that major whose floor is at least
+the compatibility floor, copies a peer-only pin into `dependencies`, and
+refuses a pin below the stable floor with the version to pin. An older figma-cli ignores the key and
+still refuses React 18.
 
 An interrupted solo `add` or `upgrade` can resume with the exact `--file`,
 version and `--resume`. `VENDOR.json` is written last. The saved version's

@@ -92,17 +92,24 @@ export function markerUnsaved(views) {
     `${savedText(views.saved)}. It is an unsaved change.`;
 }
 
+export function unsavedStatusLine(paths) {
+  if (paths === null) return 'Unsaved paths: unknown until the Make tab is reloaded';
+  if (!paths.length) return null;
+  return `Unsaved by content: ${paths.slice(0, 20).join(', ')}${paths.length > 20 ? ` and ${paths.length - 20} more` : ''}`;
+}
+
 // make status: add the marker's three copies, an attention line when they
-// differ and the unsaved paths by content (the deploy computation) to a result
+// differ and the unsaved paths by content when the comparison base is usable to a result
 // buildStatus built. Read-only; `vfsMarker` is the tab's copy (null for none),
 // `vfsMarkerError` why it could not be read.
 export function addMarkerState(result, { make, vfsMarker, vfsMarkerError, fileKey }) {
-  result.make.unsavedPaths = unsavedEdits(make);
+  const unreadable = result.make.savedVersionReadable === false;
+  result.make.unsavedPaths = unreadable ? null : unsavedEdits(make);
   const marker = markerViews(vfsMarker ?? null, make.markerBytes ?? null, make, { tabError: vfsMarkerError });
   result.marker = marker;
   if (vfsMarkerError) result.attention.push(`The open tab's copy of ${PROJECT_MARKER} could not be read: ${vfsMarkerError}`);
   else if (marker.tab.present !== marker.sandbox.present || (marker.tab.present && marker.tab.blob !== marker.sandbox.blob)) {
-    result.attention.push(markerDisagreement(marker, { unsaved: unsavedPaths(make), rerun: `figma-cli make status --file ${fileKey}` }));
+    result.attention.push(markerDisagreement(marker, { unsaved: unreadable ? null : unsavedPaths(make), rerun: `figma-cli make status --file ${fileKey}` }));
   } else if (marker.agree === false) result.attention.push(markerUnsaved(marker));
   result.ok = result.attention.length === 0;
   return result;

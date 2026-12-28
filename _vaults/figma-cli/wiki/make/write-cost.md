@@ -1,7 +1,7 @@
 ---
 title: What a durable Make write costs, and the batched write
 description: Where the seconds per file go in a durable write, the measured fixed costs of Make, and how writeDurableBatch pays them once per batch.
-date: 2026-11-25
+date: 2026-12-28
 ---
 
 # What a durable Make write costs, and the batched write
@@ -43,6 +43,10 @@ Scout prototype on the scratch file, one process: 12 edits 13.4 s, 12 new 14.3 s
 - The pre-write agreement includes the editor view a single write runs: a mounted editor whose buffer differs from the client VFS refuses the batch before any write (`_agreeBatch` 'before' compares the editor against each file's original, never selecting it).
 - After the first write any failure carries `error.batchWritesStarted`, `error.completedWrites` (read back equal) and `error.uncertainWrites` (may have landed). A failure of the write loop or of the read-back after it, other than a page refusal, also carries `error.batchTracker` for the follow-up read below (as `writeDurable` sets `trackerExpectation` only when the page did not refuse) and, when that read-back timed out, `error.observed` (the last view of each file). With time left the failed operation reads its own writes back, so a tree-changed failure after the writes carries every file in `completedWrites` and none uncertain. `writeDurableBatch` also attaches the first three to a rejection `_operation` raises after a successful batch (focus-emulation cleanup failure, `src/make-client.js` `_operation`): the written files as `completedWrites`, or every changed file as `uncertainWrites` if it has no results. A page refusal stops the batch with a confirmed prefix. On a deadline timeout nothing can be read back inside the failed operation (no bridge opens past the deadline), so every accepted file is uncertain and `completedWrites` is empty. Nothing is written again inside a batch; a failure before the first write sets none of these fields.
 - `confirmDurableBatch(items, { tracker })` is the read-only follow-up in a fresh operation with a new deadline: per file the client VFS and sandbox against the target, and when all agree one tracker settle to `error.batchTracker`; if that settle had to wait, both views are read again and a file no longer at its target fails with `MAKE_CONTENT_CHANGED` (as `_settleMutation` does for one file). Nothing is written.
+
+### Confirmed batches (Added 2026-12-28)
+
+`writeDurableBatchConfirmed` is what `make sync --apply`, `make atomicaui release` and solo add/upgrade call. When a batch stopped after its first write and carries `batchTracker`, it runs one `confirmDurableBatch` over the whole batch, under the same rule as a deploy: no confirmation when the last check saw a different editor buffer or a tree that positively disagreed. An attempted file at its target returns `verification: vfs-sandbox-matched-after-uncertain-write`; an unattempted file already at its target returns `verification: unchanged`. Otherwise the error stays, with the files read back as landed in `completedWrites`. Nothing is written again, and the exact pending set is still asserted by the save. Their single writes (`VENDOR.json`, `package.json`) use `writeDurableConfirmed`. Single deletes and `make delete` have no such read-back. Before this, a tree read that failed after the writes stopped these commands although every file had landed. Tests: `tests/make-batch.test.js`.
 
 ### Callers
 

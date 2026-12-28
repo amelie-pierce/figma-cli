@@ -49,11 +49,12 @@ function folder(name, children, expanded = false) { return { name, kind: 'folder
  * File "<name>", like folders. `rowControls` overrides which controls a
  * path's row carries ('file', 'folder', both or neither). */
 function fixture(nodes, { clientHeight = 64, skipPath, onAction, rejectSelection = false,
-  missingRootReadsAfterClick = 0, lazyMs = 0, layout = 'legacy', rowControls = {} } = {}) {
+  missingRootReadsAfterClick = 0, lazyMs = 0, mountMs = 0, mountedAfterClick = () => false, layout = 'legacy', rowControls = {} } = {}) {
   let clock = 0; // fake page clock: the page's setTimeout advances it
   let selectedPath = null;
   let position = 0;
   let missingRootReads = 0;
+  let clicked = null; // { index, at }: the last clicked row, for mountMs
   const actions = [];
   const clicks = [];
   function flatten(children = nodes, prefix = '', level = 1) {
@@ -77,6 +78,8 @@ function fixture(nodes, { clientHeight = 64, skipPath, onAction, rejectSelection
     querySelectorAll: () => flatten().flatMap(({ node, path, level }, index) => {
       const top = index * 32;
       if (top + 32 <= position || top >= position + clientHeight || path === skipPath) return [];
+      // React has grown the list but not mounted every row below the click yet.
+      if (clicked && index > clicked.index && clock < clicked.at + mountMs && !mountedAfterClick(index - clicked.index)) return [];
       const control = {
         getAttribute: (name) => ({
           'aria-label': `${node.kind === 'file' ? 'File' : 'Folder'} "${node.name}"`,
@@ -85,6 +88,7 @@ function fixture(nodes, { clientHeight = 64, skipPath, onAction, rejectSelection
         })[name] ?? null,
         click: () => {
           clicks.push(path);
+          clicked = { index, at: clock };
           missingRootReads = missingRootReadsAfterClick;
           if (node.kind === 'folder') {
             node.expanded = !node.expanded;
@@ -540,6 +544,47 @@ describe('Make tree scan with many collapsed folders', () => {
       `expected O(folders+rows) evaluations, got ${transport.actions.length}`);
     assert.equal(transport.actions.filter(action => action.type === 'scroll' && action.top === 0).length, 1);
     assert.ok(transport.actions.filter(action => action.type === 'expand').every(action => action.waitMs > 0));
+  });
+
+  for (const [where, mountedAfterClick] of [['at the end of the viewport', () => false],
+    ['between mounted rows', offset => offset > 2]]) {
+    it(`waits for rows that mount late ${where} after a folder opens, so the finished scan has no gap`, async () => {
+      const transport = fixture([folder('a', Array.from({ length: 30 }, (_, i) => file(`${i}.ts`))), file('z')],
+        { clientHeight: 320, mountMs: 200, mountedAfterClick });
+      const entries = await listMakeFiles(transport, { maxEntries: 1000 });
+      assert.equal(entries.length, 32);
+      assert.equal(transport.actions.filter(action => action.type === 'scroll' && action.top === 0).length, 1, 'no restart');
+    });
+  }
+
+  it('starts the pass again, without a second click, when the rows are still missing after the wait', async () => {
+    const transport = fixture([folder('a', Array.from({ length: 12 }, (_, i) => file(`${i}.ts`))), file('z')],
+      { clientHeight: 320, mountMs: 2100 });
+    const entries = await listMakeFiles(transport, { maxEntries: 1000 });
+    assert.equal(entries.length, 14);
+    assert.deepEqual(transport.clicks, ['a']);
+    assert.equal(transport.actions.filter(action => action.type === 'scroll' && action.top === 0).length, 2);
+  });
+
+  it('reads the tree once more after a write when rows were missing, and refuses when they stay missing', async () => {
+    const nodes = () => [folder('src', [file('a.ts'), file('b.ts'), file('c.ts')], true)];
+    let before;
+    await listMakeFiles(fixture(nodes(), { clientHeight: 320 }), { onSnapshot: result => { before = result; } });
+    const expectedChange = { beforeEntries: before.entries, beforeRows: before.rows, writtenPaths: [], removedPaths: [] };
+    const options = { clientHeight: 320, skipPath: 'src/b.ts' };
+    let scans = 0;
+    const once = fixture(nodes(), { clientHeight: 320 });
+    const evaluate = once.evaluate;
+    once.evaluate = async expression => {
+      const state = await evaluate(expression);
+      return ++scans === 1 ? { ...state, rows: state.rows.filter(entry => entry.name !== 'b.ts') } : state;
+    };
+    assert.equal((await listMakeFiles(once, { expectedChange })).length, 4);
+    assert.equal(scans, 2);
+    const always = fixture(nodes(), options);
+    await assert.rejects(listMakeFiles(always, { expectedChange }), /incomplete: missing or overlapping virtualized rows/);
+    assert.equal(always.actions.length, 2, 'one more read, no loop');
+    assert.deepEqual([...once.clicks, ...always.clicks], []);
   });
 
   it('rescans an already expanded tree without clicks, in viewport steps only', async () => {

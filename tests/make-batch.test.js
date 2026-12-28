@@ -239,6 +239,55 @@ test('confirmDurableBatch that had to wait for the tracker reads both views agai
   assert.equal(vfsMoved.outcome.code, 'MAKE_CONTENT_CHANGED');
 });
 
+const INCOMPLETE = 'Make file tree is incomplete: missing or overlapping virtualized rows.';
+// Every tree read after the first write fails as Make's half-mounted file tree does.
+function unreadableTreeAfterWrite(initial, afterWrite = () => {}) {
+  let written = false;
+  return fakeMake(initial, { hooks: { afterWrite: (action, views) => { written = true; return afterWrite(action, views); },
+    tree: paths => { if (written) throw new Error(INCOMPLETE); return paths; } } });
+}
+
+test('writeDurableBatchConfirmed reports a batch written when only the tree read after it failed, and writes nothing again', async () => {
+  const items = [edit('src/a.ts', 'a1', 'a0'), add('src/n.ts', 'n1'), remove('src/gone.ts', 'g0'), edit('src/same.ts', 's0', 's0')];
+  const initial = { 'src/a.ts': 'a0', 'src/gone.ts': 'g0', 'src/same.ts': 's0' };
+  const plain = await unreadableTreeAfterWrite(initial).client.writeDurableBatch(items).catch(cause => cause);
+  assert.match(plain.message, /outcome is uncertain: Make file tree is incomplete/);
+  const { client, writes } = unreadableTreeAfterWrite(initial);
+  const results = await client.writeDurableBatchConfirmed(items);
+  assert.deepEqual(results.map(result => [result.path, result.changed, result.sha256]),
+    [['src/a.ts', true, hash('a1')], ['src/n.ts', true, hash('n1')], ['src/gone.ts', true, null], ['src/same.ts', false, hash('s0')]]);
+  assert.equal(results[0].verification, 'vfs-sandbox-matched-after-uncertain-write');
+  assert.match(results[0].uncertainCause, /file tree is incomplete/);
+  assert.equal(results[0].backupPath, '/private/backup/src/a.ts');
+  assert.deepEqual(writes(), ['src/a.ts', 'src/n.ts', 'src/gone.ts'], 'each file is written once');
+});
+
+test('writeDurableBatchConfirmed keeps the error when one file does not read back, a write was refused or nothing was written', async () => {
+  const items = [edit('src/a.ts', 'a1', 'a0'), edit('src/b.ts', 'b1', 'b0')];
+  const initial = { 'src/a.ts': 'a0', 'src/b.ts': 'b0' };
+  const lost = unreadableTreeAfterWrite(initial, (action, { sb }) => { if (action.path === 'src/b.ts') sb.set('src/b.ts', 'b0'); });
+  const error = await lost.client.writeDurableBatchConfirmed(items).catch(cause => cause);
+  assert.match(error.message, /file tree is incomplete.*Read-back after it: src\/b\.ts client VFS matched, sandbox different/s);
+  assert.deepEqual(error.completedWrites.map(write => write.path), ['src/a.ts']);
+  assert.deepEqual(error.uncertainWrites.map(write => write.path), ['src/b.ts']);
+  assert.deepEqual(lost.writes(), ['src/a.ts', 'src/b.ts']);
+
+  const partial = fakeMake(initial, { hooks: { beforeWrite: action => { if (action.path === 'src/b.ts') throw new Error('connection lost'); } } });
+  const stopped = await partial.client.writeDurableBatchConfirmed(items).catch(cause => cause);
+  assert.match(stopped.message, /connection lost.*src\/b\.ts client VFS different/s);
+  assert.deepEqual(stopped.completedWrites.map(write => write.path), ['src/a.ts']);
+  assert.equal(partial.vfs.get('src/b.ts'), 'b0', 'the file that was never written is not written now');
+
+  const refused = fakeMake(initial, { hooks: { afterWrite: (action, { vfs }) => { if (action.path === 'src/a.ts') vfs.set('src/b.ts', 'someone else'); } } });
+  refused.client.confirmDurableBatch = () => { throw new Error('must not confirm a refusal'); };
+  await assert.rejects(refused.client.writeDurableBatchConfirmed(items), /refused the batch write at src\/b\.ts/);
+
+  const early = fakeMake(initial);
+  early.client.confirmDurableBatch = () => { throw new Error('must not confirm a batch that never started'); };
+  await assert.rejects(early.client.writeDurableBatchConfirmed([edit('src/a.ts', 'a1', 'wrong')]), /SHA-256 does not match/);
+  assert.deepEqual(early.writes(), []);
+});
+
 test('a cleanup failure after a complete batch still carries every written file', async () => {
   const { client, vfs } = fakeMake({ 'src/a.ts': 'a0', 'src/b.ts': 'b0', 'src/c.ts': 'c0' });
   const run = client._operation;

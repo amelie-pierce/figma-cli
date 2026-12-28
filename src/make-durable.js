@@ -1,4 +1,4 @@
-import { differingPaths } from './make-project.js';
+import { differingPaths, RELOAD_TAB } from './make-project.js';
 
 // Serialized into the selected Make page. Only Make's own client VFS and
 // createVersion are called; no service endpoint or page-global credential is used.
@@ -136,7 +136,7 @@ export async function makeDurablePageAction(action) {
 // firstVersion accepts only a git-mode file that has never been saved, the
 // state --first-version works on; it refuses a file that has a baseline.
 export function requireGitMode(state, { firstVersion = false, overrideMake } = {}) {
-  if (!state) throw new Error('Make saving mode is unavailable; durable operation refused.');
+  if (!state) throw new Error(`Make saving mode is unavailable; durable operation refused. ${RELOAD_TAB}`);
   if (state.mode !== 'git') throw new Error('Snapshot-mode Make files are unsupported by durable writes; use the Save card workflow.');
   if (firstVersion) {
     if (state.hasBaseline || state.savedVersion != null) {

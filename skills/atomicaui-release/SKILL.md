@@ -131,6 +131,13 @@ and its port); `CLI_SRC` is the `src` folder next to the `src/index.js` it runs.
    fallback's combined `VENDOR.json` (recipe "Fallback"), which moves
    `source.commit` to NEW and records the guides.
 
+Before releasing 7.1.5 or later, check the [React release contract](../../REFERENCE.md#atomicaui-site-releases-and-installs)
+against the kit's `VENDOR.json` and `package.json`. The helper keeps the
+compatibility key; never drop it or put it in the release manifest. Adding it
+or changing it is a kit change the person approves first, backed by a run of
+the library on that version.
+`release` refuses anything but `X.Y.Z`.
+
 ## Phase 4: write and save
 
 Sync path:
@@ -180,6 +187,11 @@ Tell the person exactly this, then wait for their word:
 > show 404 for about a minute. **Update kit** and **Publish kit** do not rebuild the site.
 
 ## Phase 8: hosted check (read-only)
+
+A kit tab left open across the Publish click can report an unreadable saved
+version. Check for unsaved edits in that tab before reloading it, because a
+reload drops them. Reload only that tab (recipe "Reload") and run status again
+before trusting its saved-tree comparison.
 
 Replay the release with the CLI's client (recipe "Hosted release"): `latest.json`
 names X.Y.Z with the `manifestSha256` from verify-release, and the download checks

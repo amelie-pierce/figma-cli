@@ -381,12 +381,12 @@ export async function applySync(client, { plan, vendorBytes, packageData, candid
       single: async ({ action, content }) => {
         record(action, action.operation === 'delete'
           ? await client.deleteDurable(action.path, { expectedSha256: action.before.sha256, backupDir, vendorTreeFallback: true })
-          : await client.writeDurable(action.path, content, { expectedSha256: action.before?.sha256, backupDir, vendorTreeFallback: true }));
+          : await client.writeDurableConfirmed(action.path, content, { expectedSha256: action.before?.sha256, backupDir, vendorTreeFallback: true }));
       },
       batch: async chunk => {
         let results;
         try {
-          results = await client.writeDurableBatch(chunk.map(({ action, content }) => (action.operation === 'delete'
+          results = await client.writeDurableBatchConfirmed(chunk.map(({ action, content }) => (action.operation === 'delete'
             ? { path: action.path, delete: true, expectedSha256: action.before.sha256 }
             : { path: action.path, content, expectedSha256: action.before?.sha256 })), { backupDir });
         } catch (error) {
@@ -397,7 +397,7 @@ export async function applySync(client, { plan, vendorBytes, packageData, candid
       },
     });
     if (vendorContent !== null) {
-      const result = await client.writeDurable(`${VENDOR_ROOT}/VENDOR.json`, vendorContent,
+      const result = await client.writeDurableConfirmed(`${VENDOR_ROOT}/VENDOR.json`, vendorContent,
         { expectedSha256: plan.vendorBefore.sha256, backupDir, vendorTreeFallback: true });
       writes.push({ path: `${VENDOR_ROOT}/VENDOR.json`, before: plan.vendorBefore,
         after: plan.vendorAfter, backupPath: result.backupPath });

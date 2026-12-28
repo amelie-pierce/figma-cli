@@ -363,7 +363,8 @@ test('apply uses durable paths, saves exact set and checks drift; unresolved ref
     const { plan, vendorBytes } = planSync(f.args);
     const calls = [];
     const written = new Map();
-    const client = { writeDurableBatch(items, options) { return batchThrough(this, items, options); },
+    const client = { writeDurableBatchConfirmed(items, options) { return batchThrough(this, items, options); },
+    writeDurableConfirmed(...args) { return this.writeDurable(...args); },
       writeDurable: async (name, value, options) => {
       written.set(name, value);
       assert.equal(options.vendorTreeFallback, true);
@@ -463,7 +464,8 @@ test('apply writes BOM-prefixed candidate bytes exactly', async () => {
     f.args.request.files[0].workspaceSha256 = digest(bom);
     const { plan, vendorBytes } = planSync(f.args);
     const written = new Map();
-    const client = { writeDurableBatch(items, options) { return batchThrough(this, items, options); },
+    const client = { writeDurableBatchConfirmed(items, options) { return batchThrough(this, items, options); },
+    writeDurableConfirmed(...args) { return this.writeDurable(...args); },
       writeDurable: async (name, value) => { written.set(name, value); return {}; },
       saveVersion: async () => ({ versionNumber: 2 }), drift: async () => ({ ok: true }) };
     await applySync(client, { plan, vendorBytes, packageData: f.args.packageData, candidateDir: f.directory, title: 'Sync' });
@@ -582,7 +584,8 @@ test('an unbound plan applies through the same writes, save and drift as a bound
     const { plan, vendorBytes } = planSync(f.args);
     const calls = [];
     const client = {
-      writeDurableBatch(items, options) { return batchThrough(this, items, options); },
+      writeDurableBatchConfirmed(items, options) { return batchThrough(this, items, options); },
+    writeDurableConfirmed(...args) { return this.writeDurable(...args); },
       writeDurable: async (target, content, options) => { calls.push(['write', target, options.expectedSha256]); return { backupPath: '/private/b' }; },
       deleteDurable: async () => { throw new Error('no delete planned'); },
       saveVersion: async (_title, paths) => { calls.push(['save', paths]); return { versionNumber: 3, gitSha: saved }; },
@@ -670,7 +673,8 @@ test('apply writes the planned files in batches of at most 25 in plan order, del
     const plan = { unresolved: [], outOfScopeDrift: [], actions, vendorBefore: info(text('{"vendor":"before"}\n')), vendorAfter: info(vendorBytes) };
     const calls = [];
     const client = {
-      writeDurableBatch(items, options) { return batchThrough(this, items, options); },
+      writeDurableBatchConfirmed(items, options) { return batchThrough(this, items, options); },
+    writeDurableConfirmed(...args) { return this.writeDurable(...args); },
       writeDurable: async (name, value, options) => { calls.push(['write', name, options.expectedSha256]); return { backupPath: `/private/backup/${name}` }; },
       deleteDurable: async (name, options) => { calls.push(['delete', name, options.expectedSha256]); return { backupPath: `/private/backup/${name}` }; },
       saveVersion: async (_title, paths) => { calls.push(['save', paths]); return { versionNumber: 2, gitSha: 'e'.repeat(40) }; },
