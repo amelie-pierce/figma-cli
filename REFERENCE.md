@@ -256,7 +256,8 @@ It includes Make's line counts when available and uses the name of the person
 signed in to that Figma window.
 
 After Make restarts a file's sandbox, the previous version can be gone from it.
-Only then does the entry use another file list, and `fileList` says which:
+Only then does the entry use another file list. A newly added entry reports
+its source in `commentEntry.fileList` (`fileList` in a repair dry run):
 `versions` (the two saved versions, the normal case), `save` (the paths a checked
 save such as a deploy compared; may be incomplete, without line counts) or `none`
 (a repair or plain `save-version`: the entry names no files, and Make's chat may
@@ -274,8 +275,8 @@ the newest version's entry check. Entry state is separate from save success:
 
 `make comments status` only reads (exit 0 present, 2 missing, 1 unknown).
 When the entry is missing, `make comments repair` is a dry run that shows the
-version, the changed files and the Figma name the entry will carry, which may
-not be the person who saved;
+version, the file list or that it names no files, and the Figma name the entry
+will carry, which may not be the person who saved;
 `--apply` adds the entry. It covers only the newest version, changes no code,
 makes no version, and works in solo and team mode. `deploy --verify` and
 `--resume` read the entry state but never add an entry for an earlier save.
