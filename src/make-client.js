@@ -781,7 +781,7 @@ export class MakeClient {
     const settled = await this._operation(deadline => this._settleTracker(status.persistence, listed, deadline,
       { optionalPaths: [...UNLISTED_PERSISTED_PATHS, ...contentVerifiedAbsent(status, verifiedContent)], modeOptions: { overrideMake } }));
     if (JSON.stringify(settled) === JSON.stringify(status.persistence)) return status;
-    const fresh = await this.projectStatus();
+    const fresh = await this.projectStatus({ classifyText: !!overrideMake });
     if (JSON.stringify(fresh.persistence) !== JSON.stringify(settled) || fresh.workingTree !== status.workingTree) throw contentChanged();
     return fresh;
   }
@@ -1461,19 +1461,18 @@ export class MakeClient {
     }, { durable: true });
   }
 
-  // Every planned path must hold its plan hash now. The inventory hashes most
-  // paths; one it never reads (dot files, root lockfiles) is read from the
-  // client VFS, the content createVersion commits. Never the receipt, never the
-  // pending list. A path that cannot be read back is named and refuses the save.
-  async _requirePlannedContent(status, plannedContent) {
+  // Check planned hashes against the sandbox inventory, and for override text
+  // paths retain the client content for a second check at createVersion.
+  async _requirePlannedContent(status, plannedContent, checkClient = false) {
     const sha = status.workingSha256 ?? new Map();
     const wrong = [];
     const unread = [];
     const read = [];
+    const protectedFiles = [];
     for (const [path, planned] of plannedContent) {
-      if (sha.has(path)) { if (sha.get(path) !== planned) wrong.push(path); }
-      else if (planned !== null || treeHidden(path)) read.push([path, planned]);
-      else continue;
+      if ((checkClient || sha.has(path)) && (sha.get(path) ?? null) !== planned) wrong.push(path);
+      if (checkClient && status.workingText?.get(path) === false) continue;
+      if (checkClient || (!sha.has(path) && (planned !== null || treeHidden(path)))) read.push([path, planned]);
     }
     if (read.length) {
       await this._operation(async deadline => {
@@ -1482,11 +1481,13 @@ export class MakeClient {
           try { vfs = await this._durable({ type: 'read', path }, deadline); } catch { vfs = null; }
           if (!vfs || typeof vfs.exists !== 'boolean') unread.push(path);
           else if ((vfs.exists ? sha256(vfs.content) : null) !== planned) wrong.push(path);
+          else if (checkClient) protectedFiles.push({ path, expectedContent: vfs.exists ? vfs.content : null });
         }
       });
     }
     if (unread.length) throw new Error(`Make could not read back ${JSON.stringify(unread.sort())} to confirm their content against the plan; version refused.`);
     if (wrong.length) throw new Error(`Make holds content that differs from the plan in ${wrong.length} path(s) ${JSON.stringify(wrong.sort().slice(0, 20))}; version refused.`);
+    return protectedFiles;
   }
 
   // Make does not list these paths as pending, so their bytes are captured
@@ -1650,7 +1651,8 @@ export class MakeClient {
   // (null for a delete). Make's pending list is never the proof of a path's
   // content: before createVersion each one is checked against the working copy
   // read just now, so a path Make does not list (an unchanged-looking config
-  // file) still has to equal the plan byte for byte.
+  // file) still has to equal the plan byte for byte. An override maps the
+  // protected paths its reviewed plan recorded instead.
   async saveCheckedVersion(title, expectedPaths, options = {}) {
     saveRequest(title, expectedPaths);
     if (options.firstVersion && !/^[a-f0-9]{40}$/.test(options.since || '')) {
@@ -1660,9 +1662,9 @@ export class MakeClient {
   }
 
   async _saveCheckedVersion(title, expectedPaths, { firstVersion = false, since, listed = false, overrideMake, makeManaged = false, verifiedContent, landedContent, plannedContent }) {
-    let before = await this.projectStatus();
+    let before = await this.projectStatus({ classifyText: !!overrideMake && !!plannedContent });
     if (listed) before = await this.settleCheckedStatus(before, { overrideMake, plannedPaths: expectedPaths, verifiedContent, landedContent });
-    if (plannedContent) await this._requirePlannedContent(before, plannedContent);
+    const protectedFiles = plannedContent ? await this._requirePlannedContent(before, plannedContent, !!overrideMake) : [];
     const state = requireGitMode(before.persistence, { firstVersion, overrideMake });
     if (overrideMake) await this._operation(async deadline => {
       const bridge = await this._fileBridge(deadline);
@@ -1721,6 +1723,7 @@ export class MakeClient {
       try {
         created = await this._durable({ type: 'save', ...(firstVersion ? { firstVersion: true } : {}),
           ...(overrideMake ? { overrideMake: { ...overrideMake, savedFiles: undefined } } : {}), title,
+          ...(overrideMake ? { protectedFiles } : {}),
           expectedPaths: listed ? state.pendingPaths : [],
           expectedGitSha: firstVersion ? null : state.savedVersion }, deadline);
       }

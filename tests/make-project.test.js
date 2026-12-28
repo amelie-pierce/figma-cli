@@ -321,14 +321,16 @@ describe('make status', () => {
     }
   });
 
-  it('flags unreviewed commits on main and tells Make mirror commits apart', async () => {
+  it('flags unreviewed commits on main without guessing which ones Make made', async () => {
     const commits = [{ sha: sha('d'), author: { login: 'figma[bot]' } }, { sha: sha('e'), author: { login: 'admin' } },
       { sha: sha('f'), author: { login: 'dev' } }];
     const { result } = await status({ make: makeSide({ saved: A }),
       routes: repoRoutes({ main: B, base: A, commits, pulls: { [sha('f')]: merged(7),
         [sha('e')]: [{ merged_at: null, base: { ref: 'main' } }, { merged_at: 'x', base: { ref: 'release' } }] } }) });
-    assert.deepEqual(result.github.unreviewed, [{ sha: sha('d'), author: 'figma[bot]', fromMake: true },
-      { sha: sha('e'), author: 'admin', fromMake: false }]);
+    assert.deepEqual(result.github.unreviewed, [
+      { sha: sha('d'), author: 'figma[bot]', fromMake: true },
+      { sha: sha('e'), author: 'admin', fromMake: false },
+    ]);
     assert.ok(result.attention.includes('2 commit(s) on main did not come from a merged PR'));
   });
 
@@ -341,10 +343,83 @@ describe('make status', () => {
     assert.match(result.github.mirror.reason, /working copy equals main/);
     ({ result } = await status({ make: make(A, A), routes: repoRoutes({ main: B, base: A, commits: nonMake }) }));
     assert.equal(result.github.mirror.state, 'unsafe');
-    assert.match(result.github.mirror.reason, /overwrite 1 commit\(s\) on main not made by Make since make-deploy\/2/);
-    ({ result } = await status({ make: make(A, C), routes: repoRoutes({ main: B, base: A, commits: bot }) }));
-    assert.equal(result.github.mirror.state, 'safe');
-    assert.match(result.github.mirror.reason, /only Make's own mirror commits; unsaved Make changes would be pushed/);
+    assert.match(result.github.mirror.reason, /overwrite 1 path\(s\) on main that Make's saved version does not hold/);
+    const nonMakeMirror = result.github.mirror;
+    ({ result } = await status({ make: make(B, C), routes: repoRoutes({ main: B, base: A, commits: nonMake }) }));
+    assert.equal(result.github.mirror.state, 'safe', 'main holds only what the saved version holds');
+    assert.match(result.github.mirror.reason, /unsaved Make changes would be pushed/);
+    ({ result } = await status({ make: make(A, A), routes: repoRoutes({ main: B, base: A, commits: bot }) }));
+    assert.equal(result.github.mirror.state, 'unsafe', 'the figma[bot] login proves nothing about the content');
+    assert.deepEqual(result.github.mirror, nonMakeMirror, 'the author label only changes the displayed commit');
+  });
+
+  // Make's commits carry free-text author fields, and GitHub shows whichever
+  // account registered the address, or none.
+  const signatures = [
+    { author: { login: 'figma[bot]' } },
+    { author: { login: 'someone-else' }, commit: { author: { name: 'Figma Make', email: 'noreply@figma.com' } } },
+    { author: null, commit: { author: { name: 'Figma Make', email: 'noreply@figma.com' } } },
+    { author: { login: 'dev' }, commit: { author: { name: 'Dev', email: 'dev@example.invalid' } } },
+  ];
+  const mirrorsFor = async ({ make, ...routes }) => {
+    const mirrors = [];
+    for (const signature of signatures) {
+      const { result } = await status({ make, routes: repoRoutes({ ...routes, commits: [{ sha: sha('d'), ...signature }] }) });
+      mirrors.push(result.github.mirror);
+    }
+    return mirrors;
+  };
+
+  it('calls a freshly linked file safe to mirror by content, whoever GitHub shows as the author', async () => {
+    const plain = flat({ 'src/App.tsx': 'a' });
+    const mirrors = await mirrorsFor({ make: makeSide({ saved: A }), main: plain });
+    assert.deepEqual(mirrors.map(mirror => mirror.state), signatures.map(() => 'safe'));
+    assert.equal(new Set(mirrors.map(mirror => mirror.reason)).size, 1, 'the reason does not depend on the author either');
+  });
+
+  it('calls content Make never saved unsafe to mirror, whoever GitHub shows as the author', async () => {
+    const mirrors = await mirrorsFor({ make: makeSide({ saved: A }), main: B, base: A });
+    assert.deepEqual(mirrors.map(mirror => mirror.state), signatures.map(() => 'unsafe'));
+    assert.equal(new Set(mirrors.map(mirror => mirror.reason)).size, 1);
+  });
+
+  it('keeps the mirror unsafe when a Push would undo a change on main', async () => {
+    const commits = [{ sha: sha('e'), author: { login: 'dev' } }];
+    const pulls = { [sha('e')]: merged(9) };
+    const withOld = new Map([...A, ...flat({ 'src/old.ts': 'o' })]);
+    const cases = {
+      'a revert to content the sandbox commit still holds': { make: { ...makeSide({ saved: B }), headFlat: A }, main: A, base: B },
+      'a file main deleted': { make: makeSide({ saved: withOld }), main: A, base: withOld },
+      'a team marker main removed': { make: makeSide({ saved: A }), main: flat({ 'src/App.tsx': 'a' }), base: A },
+      'repo-only notes Make never holds': { make: makeSide({ saved: A }), main: new Map([...A, ...flat({ '_vaults/proto/wiki/index.md': 'v' })]), base: A },
+      'a saved version Make cannot read': { make: { ...makeSide({ saved: A, working: B }), treeSource: 'sandbox-head' }, main: A, base: B },
+    };
+    for (const [name, { make, main, base }] of Object.entries(cases)) {
+      const { result } = await status({ make, routes: repoRoutes({ main, base, commits, pulls }) });
+      assert.notEqual(result.github.mirror.state, 'safe', name);
+    }
+  });
+
+  it('does not call the mirror safe only because main has not moved since the deploy', async () => {
+    const withPath = path => new Map([...A, ...flat({ [path]: 'v' })]);
+    const vault = withPath('_vaults/proto/wiki/index.md');
+    const ignore = withPath('.figma-cli/deploy-ignore');
+    const image = withPath('public/a.png');
+    const unreadable = { ...makeSide({ saved: A, working: B }), treeSource: 'sandbox-head' };
+    const cases = {
+      'repo-only notes': [makeSide({ saved: A }), vault, 'unsafe'],
+      'the deploy ignore list': [makeSide({ saved: A }), ignore, 'unsafe'],
+      'an LFS file Make never had': [makeSide({ saved: A, lfs: ['public/a.png'] }), image, 'unsafe'],
+      'an unreadable saved version': [unreadable, A, 'unknown'],
+    };
+    for (const [name, [make, main, state]] of Object.entries(cases)) {
+      const { result } = await status({ make, routes: repoRoutes({ main, base: main, commits: [] }) });
+      assert.equal(result.github.commitsChecked, 0);
+      assert.equal(result.github.mirror.state, state, name);
+      assert.ok(result.attention.some(item => item.startsWith(`Mirror ${state}: `)), name);
+    }
+    const { result } = await status({ make: makeSide({ saved: A, working: B }), routes: repoRoutes({ main: A, base: A, commits: [] }) });
+    assert.equal(result.github.mirror.state, 'safe', 'the saved version still holds everything main does');
   });
 
   it('without a deploy tag reports no-base and checks the whole history', async () => {
@@ -361,6 +436,10 @@ describe('make status', () => {
     let { result } = await status({ make: makeSide({ saved: A }),
       routes: repoRoutes({ main: B, commits: Array.from({ length: 100 }, (_, i) => ({ sha: i.toString(16).padStart(40, '0'), author: { login: 'figma[bot]' } })) }) });
     assert.equal(result.github.truncated, true);
+    assert.equal(result.github.mirror.state, 'unsafe');
+    ({ result } = await status({ make: makeSide({ saved: A, working: B }),
+      routes: repoRoutes({ main: A, commits: Array.from({ length: 100 }, (_, i) => ({ sha: i.toString(16).padStart(40, '0'), author: { login: 'figma[bot]' } })) }) }));
+    assert.equal(result.github.truncated, true);
     assert.equal(result.github.mirror.state, 'unknown');
     ({ result } = await status({ make: makeSide({ saved: A }), routes: repoRoutes({ main: A, base: A, commits: [], compareStatus: 'diverged' }) }));
     assert.ok(result.attention.includes('main no longer descends from make-deploy/2'));
@@ -369,6 +448,14 @@ describe('make status', () => {
     ({ result } = await status({ make: makeSide({ saved: A }), routes: repoRoutes({ main: A, base: A, commits: [], tag: 'lightweight' }) }));
     assert.equal(result.github.base.receipt, 'none');
     assert.equal(result.github.relation, 'in-sync');
+  });
+
+  it('calls an unchanged Push safe even when commit review is truncated', async () => {
+    const commits = Array.from({ length: 100 }, (_, i) => ({ sha: i.toString(16).padStart(40, '0'), author: { login: 'dev' } }));
+    const { result } = await status({ make: makeSide({ saved: A }), routes: repoRoutes({ main: A, commits }) });
+    assert.equal(result.github.truncated, true);
+    assert.equal(result.github.mirror.state, 'safe');
+    assert.match(result.github.mirror.reason, /working copy equals main/);
   });
 
   it('reports the caller permission; only admin may deploy', async () => {

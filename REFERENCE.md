@@ -432,11 +432,21 @@ GitHub. It reports:
   - `relation`: `in-sync`, `make-ahead`, `git-ahead`, `diverged`, or `no-base`
     when there is no tag, plus the differing paths;
   - `unreviewed`: commits on `main` since the base (all history without one, up
-    to 100) that did not come from a merged PR into `main`; `fromMake` marks
-    `figma[bot]` Push commits;
+    to 100) that did not come from a merged PR into `main`, with the login
+    GitHub shows for each and a `fromMake` boolean that is true when that login
+    is `figma[bot]`.
+    `fromMake` is display only and does not affect the mirror verdict;
   - `permission` (`admin` … `none`); only `admin` may deploy;
   - `mirror`: whether Make's Push, which sends the working copy, would overwrite
-    commits not made by Make (`safe`, `unsafe` or `unknown`). A default branch
+    content on `main` that Make's saved version does not hold (`safe`, `unsafe`
+    or `unknown`). A path that would be lost is `unsafe` even when the commit
+    list is truncated. A working copy equal to `main` is `safe` even with a
+    truncated list because Push changes nothing; otherwise, with nothing lost,
+    a truncated list is `unknown`. A
+    commit's author and whether `main` has moved do not decide the verdict.
+    Repo-only files such as `_vaults/` count, because a Push deletes them; a
+    team marker only Make ever had does not. An unreadable saved
+    version is `unknown` unless the working copy equals `main`. A default branch
     other than `main` is flagged.
   - Paths that root `.gitattributes` routes through LFS are compared outside the
     tree join: Make stores the pointer, Push sends the raw bytes.
@@ -728,11 +738,12 @@ including its current `.figma/make/` config. Deploy never writes, creates or
 deletes that config, and `--abort` leaves it as Make holds it. An
 `--override-make` deploy still refuses a `.figma/make/` difference (see below).
 
-The normal plan compares `main`'s tree with Make's saved tree by content (Make commits
-files it writes as `100644`, so mode-only differences are listed, not written).
+The normal plan compares `main`'s tree with Make's saved tree by content;
+mode-only differences are listed, not written.
 `.npmrc`, `.figma/design-context/`, Make's own config `.figma/make/` and the
-repo-only project vault `_vaults/` are never deployed (`make status` leaves `_vaults/` out of its comparison too); `.figma-cli/project.json`
-is kept in Make when `main` has none, and refused when `main`'s names another file
+repo-only project vault `_vaults/` are never deployed (`make status` leaves
+`_vaults/` out of its relation comparison, but includes it in the mirror check);
+`.figma-cli/project.json` is kept in Make when `main` has none, and refused when `main`'s names another file
 or repo (`DEPLOY_MARKER`). Binary files and files over 2 MiB (`DEPLOY_BINARY`),
 LFS paths that differ (`DEPLOY_LFS`), and new or deleted files directly in the
 project root or in a new top-level folder, submodules and symbolic links
@@ -891,10 +902,16 @@ It does not print file contents. `--delete-make-only` opts into deleting Make-on
 files eligible for deploy; the default keeps them. Both choices are part of the
 plan digest. `.figma/make/`, `node_modules/`, `.npmrc`, `.git` internals and
 deploy-ignore paths remain untouched. Planning refuses protected paths reported
-pending or whose saved-tree and sandbox-head Git blob IDs differ. Existing admin,
-team, main, build, busy, marker, binary, LFS, unsupported-path,
-unfinished-receipt, stale-plan and tag
-guards remain in force.
+pending or whose served copy differs from Make's saved version; an older sandbox
+commit does not matter, except for a tracked `.npmrc`, whose working copy is
+never read, so its saved and sandbox-head Git blob IDs must match. At the final
+save, inventoried protected paths are checked against the reviewed plan; text
+paths are also checked against Make's client copy. A changed or unreadable text
+copy refuses before version creation. Non-text paths use the sandbox inventory
+hash, and tracked `.npmrc` has only the planning check. An edit during the save
+can still enter the version. Existing admin, team, main, build, busy, marker,
+binary, LFS, unsupported-path, unfinished-receipt, stale-plan and tag guards
+remain in force.
 
 Apply requires the first 12 characters of that plan's digest in
 `--confirm-override`. Replanning must produce the same digest. Before the first

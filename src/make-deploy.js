@@ -9,7 +9,7 @@ import { requireGitMode, TREE_HIDDEN_ROOT_FILES } from './make-durable.js';
 import { savedBaseline, savedCheckpointAdds } from './make-checkpoint.js';
 import { requireLocalVendorUnedited } from './make-vendor-lock.js';
 import { isSizeChecked, sizeWarnings } from './make-size.js';
-import { notInventoried } from './make-unread.js';
+import { isUninventoried, notInventoried } from './make-unread.js';
 import { markerDisagreement, markerViews } from './make-marker-state.js';
 import { contentDiff, dependencyAheadNote, dependencyChanges, unsavedEdits, unsavedPaths } from './make-unsaved.js';
 import { describeCommentEntry } from './make-comment-entry.js';
@@ -523,14 +523,16 @@ export function buildPlan({ fileKey, repo, n, main, status, base, mainBytes, ove
   const refused = { binary: [], lfs: [], unsupported: [], marker: [], pendingExcluded: [] };
   const makeFlat = overrideMake ? status.workingFlat : status.makeFlat;
   if (overrideMake) {
-    // A tracked .npmrc is never inventoried: its absence from the working copy
-    // is not a pending edit (the saved-versus-head check below still runs).
-    const pending = new Set([...(status.persistence.pendingPaths || []),
-      ...contentDiff(status.headFlat || status.makeFlat, status.workingFlat, notInventoried(status.workingFlat))]);
+    // A protected path is unsaved when the served copy differs from the saved
+    // version. The sandbox commit can be older than both (a checkpoint keeps it
+    // at its source commit), so it stands in only for a path the inventory
+    // never reads (a tracked .npmrc). finish() pins what is admitted here.
+    const pending = new Set(status.persistence.pendingPaths || []);
     const isProtected = path => protectedPath(path, ignored, main.flat);
-    const savedAndServed = new Set([...status.savedBlobs.keys(), ...status.headFlat.keys()]);
-    for (const path of savedAndServed) {
-      if (isProtected(path) && (status.savedBlobs.get(path) ?? null) !== (status.headFlat.get(path)?.blob ?? null)) pending.add(path);
+    const unread = notInventoried(status.workingFlat);
+    for (const path of new Set([...status.savedBlobs.keys(), ...status.headFlat.keys(), ...status.workingFlat.keys()])) {
+      const served = (unread(path) ? status.headFlat : status.workingFlat).get(path)?.blob ?? null;
+      if (isProtected(path) && (status.savedBlobs.get(path) ?? null) !== served) pending.add(path);
     }
     refused.pendingExcluded = [...pending].filter(isProtected).sort();
   }
@@ -1310,6 +1312,19 @@ const plannedHashes = (plan, paths) => {
   return { verifiedContent: present, landedContent: present, plannedContent: content };
 };
 
+// Override save: inventoried protected paths must still hold what the reviewed
+// plan recorded (null: absent), checked before createVersion. The
+// save's own check compares path names with the sandbox commit, so it cannot
+// see new content in a protected path that already differed from that commit.
+// A path the inventory never reads (a tracked .npmrc) has no hash and is not read.
+const protectedHashes = ({ plan, makeBefore }, mainFlat) => {
+  const ignored = ignoreMatcher(plan.ignore?.patterns);
+  const served = new Map(makeBefore.inventory.map(item => [item.path, item.sha256]));
+  const paths = [...served.keys(), ...(makeBefore.savedInventory || []).map(item => item.path), ...plan.expectedDiff];
+  return new Map(paths.filter(path => protectedPath(path, ignored, mainFlat) && (served.has(path) || !isUninventoried(path)))
+    .map(path => [path, served.get(path) ?? null]));
+};
+
 // After the writes: save one version. Normal deploys then check drift and tag;
 // overrides defer both until a fresh-reload verification.
 //
@@ -1326,8 +1341,8 @@ async function finish(client, ctx, receipt, mainFlat, home, warn = () => {}, pro
   let version;
   try {
     version = await client.saveCheckedVersion(`deploy ${short(plan.mainCommit)}${batch ? ' (batch 1)' : ''}`, paths,
-      { listed: true, verifiedContent: resumeConfirmed(receipt, paths), ...(receipt.mode === 'override-make' ? {} : { ...plannedHashes(plan, paths), makeManaged: true }), ...(receipt.mode === 'override-make' ? { overrideMake: {
-        ...overridePin(receipt), expectedDiff: plan.expectedDiff, allowedPaths: plan.files.map(file => file.path) } } : {}) });
+      { listed: true, verifiedContent: resumeConfirmed(receipt, paths), ...(receipt.mode === 'override-make' ? { plannedContent: protectedHashes(receipt, mainFlat), overrideMake: {
+        ...overridePin(receipt), expectedDiff: plan.expectedDiff, allowedPaths: plan.files.map(file => file.path) } } : { ...plannedHashes(plan, paths), makeManaged: true }) });
   } catch (error) {
     if (error.version) {
       if (!batch) receipt.makeAfter = { versionId: error.version.versionId, versionNumber: error.version.versionNumber, versionGitSha: error.version.gitSha, tree: null, commentEntry: error.version.commentEntry };

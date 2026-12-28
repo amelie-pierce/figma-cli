@@ -1075,6 +1075,74 @@ test('page-side override save requires the pinned pointer and unchanged pending 
     changes.isLoading = true;
     assert.match((await makeDurablePageAction(action)).refused, /pending file set/);
     assert.equal(calls, 1);
+    globalThis.document = { querySelectorAll: () => [] };
+    await assert.rejects(makeDurablePageAction(action), /Make React state is unavailable/);
+    assert.deepEqual(await makeDurablePageAction({ ...action,
+      protectedFiles: [{ path: '.figma-cli/project.json', expectedContent: 'reviewed' }] }),
+    { refused: 'Make page state is unavailable before createVersion.' });
+    assert.equal(calls, 1);
+  } finally { globalThis.document = prior; }
+});
+
+test('override save uses page state read after protected content', async () => {
+  const prior = globalThis.document;
+  const path = '.figma-cli/project.json';
+  const action = { type: 'save', title: 'Override', expectedPaths: [],
+    overrideMake: { savedVersion: base, head }, protectedFiles: [{ path, expectedContent: 'reviewed' }] };
+  const run = async change => {
+    let releaseRead;
+    let readStarted;
+    let created = 0;
+    let scans = 0;
+    const holdRead = new Promise(resolve => { releaseRead = resolve; });
+    const started = new Promise(resolve => { readStarted = resolve; });
+    const changes = { isGitSourceOfTruth: true, hasBaseline: true, baselineMakeVersionGitSha: base,
+      changedFiles: [], isLoading: false, error: null };
+    const vfs = { writeFile() {}, deleteFile() {}, fetchEntry: async () => {
+      readStarted();
+      await holdRead;
+      return { asyncContents: Promise.resolve('reviewed') };
+    } };
+    const props = { codeFileChanges: changes, vfs,
+      state: { sandbox: { createVersion: async () => { created++; return { id: 'v', versionNumber: 2, gitSha: next }; } } },
+      chatController: { chatSdkState: { threadId: 'thread' } } };
+    globalThis.document = { querySelectorAll: () => {
+      scans++;
+      return [{ '__reactFiber$test': { memoizedProps: props } }];
+    } };
+    const saving = makeDurablePageAction(action);
+    await started;
+    change(props, changes);
+    releaseRead();
+    return { result: await saving, created, scans };
+  };
+  try {
+    for (const change of [
+      (_props, changes) => { changes.baselineMakeVersionGitSha = next; },
+      (_props, changes) => { changes.changedFiles = [{ path: 'src/other.ts' }]; },
+    ]) {
+      const { result, created, scans } = await run(change);
+      assert.match(result.refused, /version or pending file set changed/);
+      assert.equal(created, 0);
+      assert.equal(scans, 2);
+    }
+    const replaced = await run(props => { props.vfs = { writeFile() {}, deleteFile() {} }; });
+    assert.match(replaced.result.refused, /client VFS changed/);
+    assert.equal(replaced.created, 0);
+    assert.equal(replaced.scans, 2);
+    for (const change of [
+      props => { props.state.sandbox = null; },
+      props => { props.chatController.chatSdkState.threadId = null; },
+    ]) {
+      const { result, created, scans } = await run(change);
+      assert.match(result.refused, /version function or thread is absent or ambiguous/);
+      assert.equal(created, 0);
+      assert.equal(scans, 2);
+    }
+    const unchanged = await run(() => {});
+    assert.equal(unchanged.result.gitSha, next);
+    assert.equal(unchanged.created, 1);
+    assert.equal(unchanged.scans, 2);
   } finally { globalThis.document = prior; }
 });
 
@@ -1322,6 +1390,7 @@ test('a deploy save (listed) passes exactly Make\'s listed paths and still check
   const result = await client.saveCheckedVersion('deploy abc1234', ['src/App.tsx', '.figma-cli/project.json'], { listed: true, makeManaged: true });
   const [, action] = calls.find(call => call[0] === 'action');
   assert.deepEqual(action.expectedPaths, ['src/App.tsx']);
+  assert.equal(Object.hasOwn(action, 'protectedFiles'), false);
   assert.deepEqual(result.changedFiles, ['.figma-cli/project.json', 'src/App.tsx']);
   assert.equal(result.verification, 'saved-version-clean-baseline; saved-content-matched');
   const stray = checkedClient({ before: savedStatus({ persistence: state(['src/App.tsx', 'src/x.ts']), workingFlat: edited }) });
@@ -1634,6 +1703,118 @@ test('override save binds sandbox head and exact working-copy diff before create
   await assert.rejects(managed.client.saveCheckedVersion('Override', pin.allowedPaths,
     { listed: true, overrideMake: pin }), /unrelated or missing.*\.figma\/make\/site\.json/);
   assert.equal(managed.calls.some(call => call[0] === 'action'), false);
+});
+
+// The set of differing paths is the same whatever a protected path now holds
+// when the sandbox commit is older, so its reviewed content is checked too.
+test('override save refuses protected content that changed after review before createVersion', async () => {
+  const entry = digit => ({ mode: '100644', blob: digit.repeat(40) });
+  const edited = new Map([...sinceFlat, ['src/App.tsx', entry('5')]]);
+  const run = async (path, reviewed, held, clientHeld = held, { lateHeld, binary = false, pageGone = false, clientGone = false, threadGone = false, createFails = false } = {}) => {
+    const headFlat = new Map([...sinceFlat, [path, entry('6')]]);
+    const pin = { savedVersion: base, head, expectedDiff: [path, 'src/App.tsx'], allowedPaths: ['src/App.tsx'] };
+    const workingFlat = held === null ? edited : new Map([...edited, [path, { mode: '100644', blob: gitBlobSha(Buffer.from(held)) }]]);
+    const pending = state(['src/App.tsx']);
+    const before = savedStatus({ persistence: pending, makeFlat: headFlat, workingFlat,
+      workingSha256: new Map(held === null ? [] : [[path, hash(held)]]),
+      workingText: new Map(binary ? [[path, false]] : []) });
+    const { client, calls } = checkedClient({ before, drift: [pending, { ...state(), savedVersion: next }] });
+    client._sandboxGit = () => ({ head: async () => head, reaches: async () => true, commitTree: async () => 'recorded-tree', flatten: async () => headFlat });
+    client._settleTracker = async current => current;
+    const durable = client._durable;
+    const reads = [];
+    let pageCreated = 0;
+    client._durable = async action => {
+      if (action.type === 'read') {
+        reads.push(action.path);
+        if (clientHeld instanceof Error) throw clientHeld;
+        return { exists: clientHeld !== null, content: clientHeld };
+      }
+      if (action.type !== 'save' || lateHeld === undefined) return durable(action);
+      calls.push(['action', action]);
+      const vfs = { writeFile() {}, deleteFile() {}, fetchEntry: async () => {
+        if (pageGone) globalThis.document = { querySelectorAll: () => [] };
+        if (clientGone) props.state.sandbox = null;
+        if (threadGone) props.chatController.chatSdkState.threadId = null;
+        if (lateHeld instanceof Error) throw lateHeld;
+        return lateHeld === null ? null : { asyncContents: Promise.resolve(lateHeld) };
+      } };
+      const props = { codeFileChanges: { isGitSourceOfTruth: true, hasBaseline: true,
+        baselineMakeVersionGitSha: base, changedFiles: [{ path: 'src/App.tsx' }], isLoading: false, error: null },
+      vfs, state: { sandbox: { createVersion: async () => {
+        pageCreated++;
+        if (createFails) throw new Error('save failed');
+        return { id: 'version-id', versionNumber: 9, gitSha: next };
+      } } },
+      chatController: { chatSdkState: { threadId: 'thread' } } };
+      const previous = globalThis.document;
+      globalThis.document = { querySelectorAll: () => [{ '__reactFiber$test': { memoizedProps: props } }] };
+      try { return await makeDurablePageAction(action); }
+      finally { globalThis.document = previous; }
+    };
+    const queue = [before, { ...afterStatus(), makeFlat: workingFlat, workingFlat }];
+    client.projectStatus = async () => (queue.length > 1 ? queue.shift() : queue[0]);
+    const result = await client.saveCheckedVersion('Override', pin.allowedPaths, { listed: true, overrideMake: pin,
+      plannedContent: new Map([[path, reviewed === null ? null : hash(reviewed)]]) }).catch(cause => cause);
+    return { result, reads, created: lateHeld === undefined ? calls.filter(call => call[0] === 'action').length : pageCreated,
+      saveAction: calls.find(call => call[0] === 'action')?.[1] };
+  };
+  for (const path of ['.figma/make/config.json', '.figma-cli/project.json']) {
+    for (const [reviewed, held, clientHeld] of [
+      ['config2', 'config3', 'config3'], ['config2', null, null], [null, 'config3', 'config3'],
+      ['config2', 'config2', 'config3'], ['config2', 'config2', null], [null, null, 'config3'],
+    ]) {
+      const { result, reads, created } = await run(path, reviewed, held, clientHeld);
+      assert.match(result.message, /differs from the plan.*version refused/, `${path}: ${reviewed} -> ${held}, ${clientHeld}`);
+      assert.equal(created, 0, path);
+      assert.deepEqual(reads, [path]);
+    }
+    for (const same of ['config2', null]) {
+      const { result, reads, created } = await run(path, same, same);
+      assert.equal(result.verification, 'saved-version-clean-baseline; saved-content-matched', `${path}: ${same}`);
+      assert.equal(created, 1);
+      assert.deepEqual(reads, [path]);
+    }
+    const unreadable = await run(path, 'config2', 'config2', new Error('read failed'));
+    assert.match(unreadable.result.message, /could not read back.*version refused/);
+    assert.equal(unreadable.created, 0);
+    for (const [reviewed, lateHeld] of [
+      ['config2', 'config3'], ['config2', null], [null, 'config3'],
+      ['config2', new Error('read failed')],
+    ]) {
+      const { result, created, saveAction } = await run(path, reviewed, reviewed, reviewed, { lateHeld });
+      assert.match(result.message, /before createVersion/, path);
+      assert.equal(created, 0, path);
+      assert.deepEqual(saveAction.protectedFiles, [{ path, expectedContent: reviewed }]);
+    }
+    const unchanged = await run(path, 'config2', 'config2', 'config2', { lateHeld: 'config2' });
+    assert.equal(unchanged.result.verification, 'saved-version-clean-baseline; saved-content-matched');
+    assert.equal(unchanged.created, 1);
+    const vanished = await run(path, 'config2', 'config2', 'config2', { lateHeld: 'config2', pageGone: true });
+    assert.match(vanished.result.message, /page state is unavailable before createVersion/);
+    assert.equal(vanished.result.createVersionCalled, undefined);
+    assert.equal(vanished.created, 0);
+    for (const gone of [{ clientGone: true }, { threadGone: true }]) {
+      const missing = await run(path, 'config2', 'config2', 'config2', { lateHeld: 'config2', ...gone });
+      assert.match(missing.result.message, /version function or thread is absent or ambiguous/);
+      assert.equal(missing.result.createVersionCalled, undefined);
+      assert.equal(missing.created, 0);
+    }
+  }
+  const failedVersion = await run('.figma-cli/project.json', 'config2', 'config2', 'config2',
+    { lateHeld: 'config2', createFails: true });
+  assert.equal(failedVersion.result.createVersionCalled, true);
+  assert.equal(failedVersion.created, 1);
+  const binaryPath = '.figma/make/icon.png';
+  const binary = await run(binaryPath, 'binary', 'binary', new Error('text read forbidden'), { binary: true });
+  assert.equal(binary.result.verification, 'saved-version-clean-baseline; saved-content-matched');
+  assert.equal(binary.created, 1);
+  assert.deepEqual(binary.reads, []);
+  assert.deepEqual(binary.saveAction.protectedFiles, []);
+  const changedBinary = await run(binaryPath, 'binary', 'changed', new Error('text read forbidden'), { binary: true });
+  assert.match(changedBinary.result.message, /differs from the plan.*version refused/);
+  assert.equal(changedBinary.created, 0);
+  assert.deepEqual(changedBinary.reads, []);
 });
 
 // The working-copy inventory never reads .npmrc, and listing exposes no file

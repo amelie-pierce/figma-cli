@@ -383,6 +383,12 @@ class FakeMake {
       const actual = [...new Set([...this.sandbox.keys(), ...this.working.keys()])]
         .filter(path => !this.sandbox.has(path) || !this.working.has(path) || !this.sandbox.get(path).equals(this.working.get(path))).sort();
       assert.deepEqual(actual, overrideMake.expectedDiff);
+      // The real client's own content check, over this fake's working copy.
+      const client = new MakeClient({ transport: { close() {} }, timeoutMs: 2000 });
+      client._operation = fn => fn(Date.now() + 1000);
+      client._durable = async ({ path }) => ({ exists: this.working.has(path), content: this.working.get(path)?.toString() ?? null });
+      await client._requirePlannedContent({ workingSha256: new Map([...this.working].filter(([path]) => !this.uninventoried || !isUninventoried(path))
+        .map(([path, bytes]) => [path, sha256(bytes)])) }, rest.plannedContent);
     } else assert.deepEqual(this.changed().filter(path => !(rest.makeManaged && isMakeManaged(path))), [...expectedPaths].sort());
     if (this.hooks.save === 'refused') throw new Error('Make version or pending file set changed before createVersion.');
     if (this.hooks.save === 'uncertain-no-save') {
@@ -1475,6 +1481,117 @@ describe('guarded Make override (fake Make and local git only)', () => {
     await refuses(deployApply(s.make, { ...s.opts, planPath: clean.planPath,
       confirmOverride: clean.digest.slice(0, 12) }, s.deps), 'DEPLOY_STALE_PLAN');
     assert.deepEqual(s.make.writes, []);
+  });
+
+  // As live in a freshly linked file: the sandbox stays on the commit the
+  // GitHub link made, which has no team marker, while the tab, the sandbox's
+  // working copy and the saved version all hold it. main has no marker.
+  const freshlyLinked = (t, options = {}) => {
+    const s = setup(t, { marker: false, ...options });
+    s.make.head = 'c'.repeat(40);
+    s.make.sandbox = new Map([...s.make.saved].filter(([path]) => path !== PROJECT_MARKER));
+    s.make.checkpointMode = true;
+    s.make.checkpointSource = s.make.head;
+    return s;
+  };
+
+  it('plans, applies and verifies an override when only the sandbox commit predates the saved team marker', async t => {
+    const s = freshlyLinked(t);
+    landChange(s, { 'src/App.tsx': 'export const App = 2;\n' });
+    const first = await deployPlan(s.make, s.opts, s.deps);
+    const deployed = await deployApply(s.make, { ...s.opts, planPath: first.planPath }, s.deps);
+    assert.equal((await deployVerify(s.make, { ...s.opts, receiptPath: deployed.receiptPath }, s.deps)).stage, 'deployed',
+      'a normal deploy is not affected');
+    assert.equal(s.make.sandbox.has(PROJECT_MARKER), false, 'the sandbox commit still predates the marker');
+
+    landChange(s, { 'src/App.tsx': 'export const App = 3;\n' });
+    const plan = await deployPlan(s.make, { ...s.opts, overrideMake: true }, s.deps);
+    assert.deepEqual(plan.refused.pendingExcluded, []);
+    assert.ok(plan.planPath, 'the override plan is written');
+    const applied = await deployApply(s.make, { ...s.opts, planPath: plan.planPath,
+      confirmOverride: plan.digest.slice(0, 12) }, s.deps);
+    assert.equal(applied.stage, 'saved-unverified');
+    assert.equal((await deployVerify(s.make, { ...s.opts, receiptPath: applied.receiptPath }, s.deps)).stage, 'deployed');
+    assert.equal(s.make.saved.get(PROJECT_MARKER).toString(), MARKER, 'the marker is carried unchanged');
+    assert.equal(s.make.writes.some(([, path]) => path === PROJECT_MARKER), false, 'and never written');
+  });
+
+  it('does not call Make config unsaved when the saved version already holds it and only the sandbox commit is older', async t => {
+    const configPath = '.figma/make/config.json';
+    const s = freshlyLinked(t, { makeFiles: { ...BASE, [configPath]: '{"version":2}\n' } });
+    s.make.sandbox.set(configPath, Buffer.from('{"version":1}\n'));
+    landChange(s, { 'src/App.tsx': 'export const App = 2;\n' });
+    const plan = await deployPlan(s.make, { ...s.opts, overrideMake: true }, s.deps);
+    assert.deepEqual(plan.refused.pendingExcluded, []);
+    assert.ok(plan.planPath);
+  });
+
+  it('refuses the final save when protected content changed after the last write, and creates no version', async t => {
+    const configPath = '.figma/make/config.json';
+    const oldPath = '.figma/make/old.json';
+    const cases = {
+      'config edited': [configPath, make => make.working.set(configPath, Buffer.from('{"version":3}\n'))],
+      'config deleted': [configPath, make => make.working.delete(configPath)],
+      'config back to the sandbox commit\'s older name with new content': [oldPath, make => make.working.set(oldPath, Buffer.from('{"late":true}\n'))],
+      'marker edited': [PROJECT_MARKER, make => make.working.set(PROJECT_MARKER, Buffer.from(`${MARKER}\n`))],
+    };
+    for (const [name, [path, change]] of Object.entries(cases)) {
+      const s = freshlyLinked(t, { makeFiles: { ...BASE, [configPath]: '{"version":2}\n' } });
+      s.make.sandbox.set(configPath, Buffer.from('{"version":1}\n'));
+      // The saved version deleted this one; only the sandbox commit still has it.
+      s.make.sandbox.set(oldPath, Buffer.from('{"old":true}\n'));
+      landChange(s, { 'src/App.tsx': 'export const App = 2;\n' });
+      const plan = await deployPlan(s.make, { ...s.opts, overrideMake: true }, s.deps);
+      assert.deepEqual(plan.refused.pendingExcluded, [], name);
+      const { version, savedVersion } = s.make;
+      s.make.hooks.afterWrite = written => { if (written === 'src/App.tsx') change(s.make); };
+      await refuses(deployApply(s.make, { ...s.opts, planPath: plan.planPath, confirmOverride: plan.digest.slice(0, 12) }, s.deps),
+        'DEPLOY_WRITE_FAILED', new RegExp(`refused the save before creating a version.*${path.replaceAll('.', '\\.')}`));
+      assert.deepEqual([s.make.version, s.make.savedVersion], [version, savedVersion], name);
+      const pinned = s.make.saveOptions.at(-1).plannedContent;
+      assert.deepEqual([...pinned].sort(), [[configPath, sha256('{"version":2}\n')], [oldPath, null], [PROJECT_MARKER, sha256(MARKER)]].sort(), name);
+    }
+  });
+
+  it('pins no tracked .npmrc at the final save: it is never read', async t => {
+    const s = freshlyLinked(t, { makeFiles: { ...BASE, '.npmrc': 'registry=fixture\n' }, make: { uninventoried: true } });
+    landChange(s, { 'src/App.tsx': 'export const App = 2;\n' });
+    const plan = await deployPlan(s.make, { ...s.opts, overrideMake: true }, s.deps);
+    assert.ok(plan.planPath);
+    const applied = await deployApply(s.make, { ...s.opts, planPath: plan.planPath, confirmOverride: plan.digest.slice(0, 12) }, s.deps);
+    assert.equal(applied.stage, 'saved-unverified');
+    assert.deepEqual([...s.make.saveOptions.at(-1).plannedContent.keys()], [PROJECT_MARKER]);
+    assert.equal(s.make.calls.some(([kind, path]) => kind === 'read' && path === '.npmrc'), false);
+  });
+
+  it('still refuses a protected path the saved version does not hold as served, whatever the sandbox commit holds', async t => {
+    const other = Buffer.from(`${MARKER}\n`);
+    const cases = {
+      'a marker never saved': make => { make.saved.delete(PROJECT_MARKER); },
+      'a marker edited since the save': make => { make.working.set(PROJECT_MARKER, other); },
+      'an unsaved marker the sandbox commit happens to hold': make => {
+        make.working.set(PROJECT_MARKER, other);
+        make.sandbox.set(PROJECT_MARKER, other);
+      },
+    };
+    for (const [name, change] of Object.entries(cases)) {
+      const s = freshlyLinked(t);
+      landChange(s, { 'src/App.tsx': 'export const App = 2;\n' });
+      change(s.make);
+      const plan = await deployPlan(s.make, { ...s.opts, overrideMake: true }, s.deps);
+      assert.deepEqual(plan.refused.pendingExcluded, [PROJECT_MARKER], name);
+      assert.equal(plan.planPath, undefined, name);
+      assert.deepEqual(s.make.writes, [], name);
+    }
+  });
+
+  it('still refuses a tracked .npmrc whose saved and sandbox commits differ, because its working copy is never read', async t => {
+    const s = freshlyLinked(t, { makeFiles: { ...BASE, '.npmrc': 'registry=new\n' }, make: { uninventoried: true } });
+    s.make.sandbox.set('.npmrc', Buffer.from('registry=old\n'));
+    landChange(s, { 'src/App.tsx': 'export const App = 2;\n' });
+    const plan = await deployPlan(s.make, { ...s.opts, overrideMake: true }, s.deps);
+    assert.ok(plan.refused.pendingExcluded.includes('.npmrc'));
+    assert.equal(plan.planPath, undefined);
   });
 
   it('does not withhold the plan for an unchanged tracked .npmrc the inventory never reads', async t => {
