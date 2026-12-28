@@ -1,0 +1,26 @@
+src/make-atomicaui.js
+  s_24015b80841c86::t_930ad84933a3b0 269-270
+_vaults/figma-cli/wiki/make/atomicaui-release.md
+  s_24015b80841c86::t_f8176af27d6efb 45-46
+  s_24015b80841c86::t_930ad84933a3b0 44
+tests/make-atomicaui.test.js
+  s_24015b80841c86::t_930ad84933a3b0 428-433
+skills/atomicaui-release/SKILL.md
+  s_24015b80841c86::t_930ad84933a3b0 136-137
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "364d2f19abf79ac46306728d5c14f532f33a1439",
+  "prompts": {},
+  "sessions": {
+    "s_24015b80841c86": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bd70-bbff-7df2-9e07-b9e7aceffed7",
+        "model": "gpt-6-sol"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    }
+  }
+}
