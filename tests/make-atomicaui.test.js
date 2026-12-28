@@ -385,11 +385,19 @@ test('without compat React 18.3 is refused, and compat changes nothing for React
   for (const pin of ['18.3.1', '^18.3.0']) for (const field of ['dependencies', 'peerDependencies']) {
     assert.throws(() => mergeDependencies({ [field]: { react: pin } }, { react: '^19.0.0' }), /different major version/);
   }
-  for (const pkg of [{ dependencies: { react: '^19.0.0' } }, { dependencies: { react: '19.2.0' } }, { peerDependencies: { react: '^19.1.0' } },
-    { peerDependencies: { react: '^19.0.0' } }, { dependencies: { react: '^19' } }, {}]) {
-    const plain = structuredClone(pkg), compat = structuredClone(pkg);
-    assert.deepEqual(mergeDependencies(compat, { react: '^19.0.0' }, { react: '18.3.0' }), mergeDependencies(plain, { react: '^19.0.0' }));
-    assert.deepEqual(compat, plain);
+  for (const [input, expected, changes] of [
+    [{ dependencies: { react: '^19.0.0' } }, { dependencies: { react: '^19.0.0' } }, []],
+    [{ dependencies: { react: '19.2.0' } }, { dependencies: { react: '19.2.0' } }, []],
+    [{ peerDependencies: { react: '^19.1.0' } }, { peerDependencies: { react: '^19.1.0' }, dependencies: { react: '^19.1.0' } },
+      [{ name: 'react', from: null, to: '^19.1.0' }]],
+    [{ peerDependencies: { react: '^19.0.0' } }, { peerDependencies: { react: '^19.0.0' }, dependencies: { react: '^19.0.0' } },
+      [{ name: 'react', from: null, to: '^19.0.0' }]],
+    [{ dependencies: { react: '^19' } }, { dependencies: { react: '^19' } }, []],
+    [{}, { dependencies: { react: '^19.0.0' } }, [{ name: 'react', from: null, to: '^19.0.0' }]],
+  ]) for (const compat of [{ react: '18.3.0' }, {}]) {
+    const pkg = structuredClone(input);
+    assert.deepEqual(mergeDependencies(pkg, { react: '^19.0.0' }, compat), changes);
+    assert.deepEqual(pkg, expected);
   }
   assert.throws(() => mergeDependencies({ dependencies: { motion: '11.0.0' } }, { motion: '^12.0.0' }, { motion: '11.0.0' }),
     /different major version/);
@@ -403,14 +411,15 @@ test('compat is read from VENDOR.json, checked, and never becomes a manifest key
     { '../react': '18.3.0' }, { motion: '11.0.0' }, { react: '18.3.0', motion: '11.0.0' }]) {
     assert.throws(() => releaseCompat(vendor({ compat })), /Invalid AtomicAUI release compat/);
   }
-  const { contents, release } = fixture();
+  const { contents } = fixture();
   const build = compat => {
     const next = new Map(contents);
     next.set('VENDOR.json', vendor({ ...JSON.parse(contents.get('VENDOR.json')), compat }));
     const inventory = new Map([...next].map(([path, bytes]) => [path, { path, bytes: bytes.length, sha256: hash(bytes) }]));
     return buildRelease({ contents: next, inventory, kitPackage: KIT_PACKAGE, version: '7.0.0' });
   };
-  assert.deepEqual(Object.keys(build({ react: '18.3.0' }).manifest), Object.keys(release.manifest));
+  assert.deepEqual(Object.keys(build({ react: '18.3.0' }).manifest).sort(),
+    ['archive', 'breakingChanges', 'dependencies', 'files', 'layout', 'partBase64Bytes', 'schema', 'vendorSha256', 'version']);
   assert.throws(() => build({ react: '>=18.3.0' }), /Invalid AtomicAUI release compat/);
 });
 

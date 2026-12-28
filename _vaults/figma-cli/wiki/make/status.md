@@ -17,7 +17,7 @@ date: 2026-12-28
 
 ## A tab that lost its saved version (Added 2026-12-28)
 
-A kit tab left open across a site Publish reported a saved version whose commit its sandbox did not hold, then no saving state at all, and a long unsaved list; reloading that tab fixed it (one live case, 2026-12-28; why Make does this is UNVERIFIED). `projectStatus` falls back to the sandbox HEAD's tree when the saved commit is missing (`savedMissing`) or the state is unavailable, so `unsavedPaths` then compares with an older commit. `buildStatus` now reports `savedVersionReadable: false` and an attention line that asks the person to check for unsaved edits, reload that tab and run again (`RELOAD_TAB`, `src/make-project.js`); a refused durable write without a saving state says the same. Nothing reloads a tab automatically, because a reload drops unsaved edits.
+A kit tab left open across a site Publish reported a saved version whose commit its sandbox did not hold, then no saving state at all, and a long unsaved list; reloading that tab fixed it (one live case, 2026-12-28; why Make does this is UNVERIFIED). `projectStatus` falls back to the sandbox HEAD's tree when the saved commit is missing (`savedMissing`) or the state is unavailable, so `unsavedPaths` then compares with an older commit. `buildStatus` reports `savedVersionReadable: false`, omits the working-copy-versus-saved-tree attention line, sets the Make-to-main relation to `unknown` with no differing-path list, and asks the person to check for unsaved edits, reload that tab and run again (`RELOAD_TAB`, `src/make-project.js`); a refused durable write without a saving state says the same. Nothing reloads a tab automatically, because a reload drops unsaved edits.
 
 ## Project-root inventory
 

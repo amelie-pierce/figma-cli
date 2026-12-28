@@ -27,6 +27,7 @@ describe('a tab that lost its saved version', () => {
     assert.equal(lost.make.savedVersionReadable, false);
     const line = lost.attention.find(item => item.includes('cannot be read from this tab'));
     assert.match(line, /older sandbox commit .* may all be saved already.*nobody has unsaved edits.*reload that tab/);
+    assert.doesNotMatch(lost.attention.join('\n'), /working copy differs from its saved tree/);
     assert.equal(lost.ok, false);
     const unknown = status(make({ persistence: null, treeSource: 'sandbox-head' }));
     assert.equal(unknown.make.savedVersionReadable, false);
@@ -37,9 +38,11 @@ describe('a tab that lost its saved version', () => {
     const readable = status(make());
     assert.equal(readable.make.savedVersionReadable, true);
     assert.doesNotMatch(readable.attention.join('\n'), /reload that tab/);
+    assert.match(readable.attention.join('\n'), /working copy differs from its saved tree/);
     const never = status(make({ persistence: { ...state, hasBaseline: false, savedVersion: null }, treeSource: 'sandbox-head' }));
     assert.equal(never.make.savedVersionReadable, null);
     assert.doesNotMatch(never.attention.join('\n'), /reload that tab/);
+    assert.match(never.attention.join('\n'), /working copy differs from its saved tree/);
   });
 });
 
@@ -347,6 +350,23 @@ describe('make status', () => {
       assert.equal(statusExitCode(result), 2);
       assert.ok(result.attention.includes(`Make is ${relation} relative to main`));
     }
+  });
+
+  it('leaves saved-tree comparisons unknown when the saved commit is unreadable', async () => {
+    for (const [sandbox, main] of [[A, A], [A, B], [B, A], [B, C]]) {
+      const make = { ...makeSide({ saved: sandbox, working: B }), treeSource: 'sandbox-head', savedMissing: true };
+      const { result } = await status({ make, routes: repoRoutes({ main, base: A, commits: [] }) });
+      assert.equal(result.make.savedVersionReadable, false);
+      assert.equal(result.github.relation, 'unknown');
+      assert.equal(result.github.differingPaths, null);
+      assert.doesNotMatch(result.attention.join('\n'), /working copy differs from its saved tree/);
+      assert.match(result.attention.join('\n'), /reload that tab/);
+      assert.equal(result.ok, false);
+      assert.equal(statusExitCode(result), 2);
+    }
+    const make = { ...makeSide({ saved: A, working: B, lfs: ['src/App.tsx'] }), treeSource: 'sandbox-head', savedMissing: true };
+    const { result } = await status({ make, routes: repoRoutes({ main: A, base: A, commits: [] }) });
+    assert.equal(result.github.comparedWithoutLfs.make, null);
   });
 
   it('flags unreviewed commits on main without guessing which ones Make made', async () => {

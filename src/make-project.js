@@ -295,9 +295,10 @@ const publicBase = base => base && Object.fromEntries(Object.entries(base).filte
 export function buildStatus({ fileKey, make, marker, repo, linked, github, githubError }) {
   const mode = detectMode(marker, { repo, linked });
   const makeLfs = new Set(make.lfsPaths);
-  const workingDiffers = treeOf(make.workingFlat, makeLfs) !== treeOf(make.makeFlat, makeLfs);
-  const attention = [];
   const state = make.persistence;
+  const savedVersionReadable = make.treeSource === 'saved-version' ? true : state && !state.savedVersion ? null : false;
+  const workingDiffers = savedVersionReadable !== false && treeOf(make.workingFlat, makeLfs) !== treeOf(make.makeFlat, makeLfs);
+  const attention = [];
   const pending = classifyPending(make);
   const pendingPaths = pending.pendingPaths ?? state?.pendingPaths;
   const pendingCount = pending.verified ? pendingPaths.length : state?.pendingCount;
@@ -326,7 +327,7 @@ export function buildStatus({ fileKey, make, marker, repo, linked, github, githu
     fileKey,
     make: {
       mode: state?.mode ?? null, hasBaseline: state?.hasBaseline ?? null, savedVersion: state?.savedVersion ?? null,
-      savedVersionReadable: make.treeSource === 'saved-version' ? true : state && !state.savedVersion ? null : false,
+      savedVersionReadable,
       pendingCount: pendingCount ?? null, pendingPaths: pendingPaths ?? null,
       rawPendingCount: state?.pendingCount ?? null, rawPendingPaths: state?.pendingPaths ?? null,
       stalePendingPaths: pending.stalePaths, pendingContentVerified: pending.verified,
@@ -354,11 +355,11 @@ export function buildStatus({ fileKey, make, marker, repo, linked, github, githu
       for (const path of flat.keys()) if (isRepoOnly(path)) joined.add(path);
     }
     const compared = flat => flat && treeOf(flat, joined);
-    const makeCompared = compared(make.makeFlat);
+    const makeCompared = savedVersionReadable === false ? null : compared(make.makeFlat);
     const mainCompared = compared(github.main.flat);
     const baseCompared = compared(github.base?.flat);
     const relation = relationOf({ make: makeCompared, main: mainCompared, base: baseCompared });
-    const differing = make.makeFlat ? differingPaths(make.makeFlat, github.main.flat, joined) : null;
+    const differing = savedVersionReadable === false ? null : make.makeFlat ? differingPaths(make.makeFlat, github.main.flat, joined) : null;
     const unreviewed = github.commits.filter(commit => !commit.reviewed);
     // Push sends the working copy, unsaved edits included, to the default branch.
     // Only content decides whether that loses anything: who GitHub names as a
