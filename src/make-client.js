@@ -1768,7 +1768,7 @@ export class MakeClient {
         : after.makeTree !== expectedTree || after.workingTree !== after.makeTree;
       if (differs) throw new Error(`saved tree ${after.makeTree} differs from the checked working tree ${expectedTree}`);
       const modeOnly = listed || !deploySave ? [...after.makeFlat].filter(([path, entry]) => before.workingFlat.get(path)?.mode !== entry.mode).map(([path]) => path).sort() : [];
-      return { ...saved, compared: changedFiles, tree: after.makeTree, ...(modeOnly.length ? { modeOnly } : {}),
+      return { ...saved, tree: after.makeTree, ...(modeOnly.length ? { modeOnly } : {}),
         verification: `${firstVersion ? 'first-version' : 'saved-version'}-clean-baseline; saved-${deploySave ? 'content' : 'tree'}-matched` };
     } catch (cause) {
       const error = new Error(`Make version ${saved.versionNumber} (${saved.gitSha}) was created but its baseline or tree was not verified: ${cause.message}. Do not retry the save.`);

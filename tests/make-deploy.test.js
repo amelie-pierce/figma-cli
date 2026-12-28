@@ -2266,7 +2266,7 @@ describe('make deploy recovery', () => {
     assert.equal(readReceipt(applied.receiptPath).makeAfter.commentEntry.state, 'missing');
     s.make.entries.add(s.make.savedVersion);
     const verified = await deployVerify(s.make, { ...s.opts, receiptPath: applied.receiptPath }, s.deps);
-    assert.match(verified.summary, /Comments: on\. The Make chat has the entry for version 4/);
+    assert.match(verified.summary, /Comments: the Make chat has the entry for version 4; commenting UI unverified/);
     assert.equal(readReceipt(applied.receiptPath).makeAfter.commentEntry.state, 'present');
     assert.equal(s.make.calls.filter(([kind]) => kind === 'save').length, 1);
   });
