@@ -368,7 +368,8 @@ test('a release that also runs on React 18.3 keeps an 18.3 app pin and refuses a
   }
   assert.deepEqual(merge({ peerDependencies: { react: '18.3.1' } }), { changes: [{ name: 'react', from: null, to: '18.3.1' }],
     pkg: { peerDependencies: { react: '18.3.1' }, dependencies: { react: '18.3.1' } } });
-  for (const pin of ['18.2.0', '^18.2.0', '~18.2.0', '^18', '18.x']) for (const field of ['dependencies', 'peerDependencies']) {
+  for (const pin of ['18.2.0', '^18.2.0', '~18.2.0', '^18', '18.x', '18.3.0-rc.0']) for (const field of
+    ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
     const pkg = { [field]: { react: pin } };
     assert.throws(() => merge(pkg), error => error.message.includes(`${field} pins ${pin}`) && /Pin react \^18\.3\.0 there/.test(error.message) &&
       /Nothing was changed/.test(error.message));
@@ -390,13 +391,16 @@ test('without compat React 18.3 is refused, and compat changes nothing for React
     assert.deepEqual(mergeDependencies(compat, { react: '^19.0.0' }, { react: '18.3.0' }), mergeDependencies(plain, { react: '^19.0.0' }));
     assert.deepEqual(compat, plain);
   }
+  assert.throws(() => mergeDependencies({ dependencies: { motion: '11.0.0' } }, { motion: '^12.0.0' }, { motion: '11.0.0' }),
+    /different major version/);
 });
 
 test('compat is read from VENDOR.json, checked, and never becomes a manifest key', () => {
   const vendor = value => Buffer.from(JSON.stringify(value));
   assert.deepEqual(releaseCompat(vendor({ files: [] })), {});
   assert.deepEqual(releaseCompat(vendor({ compat: { react: '18.3.0' } })), { react: '18.3.0' });
-  for (const compat of [null, [], 'react', { react: '^18.3.0' }, { react: '18.3' }, { react: 18 }, { '../react': '18.3.0' }]) {
+  for (const compat of [null, [], 'react', { react: '^18.3.0' }, { react: '18.3' }, { react: 18 },
+    { '../react': '18.3.0' }, { motion: '11.0.0' }, { react: '18.3.0', motion: '11.0.0' }]) {
     assert.throws(() => releaseCompat(vendor({ compat })), /Invalid AtomicAUI release compat/);
   }
   const { contents, release } = fixture();
@@ -408,6 +412,24 @@ test('compat is read from VENDOR.json, checked, and never becomes a manifest key
   };
   assert.deepEqual(Object.keys(build({ react: '18.3.0' }).manifest), Object.keys(release.manifest));
   assert.throws(() => build({ react: '>=18.3.0' }), /Invalid AtomicAUI release compat/);
+});
+
+test('7.1.5 and later releases require a React floor and a ^19 release range', () => {
+  const source = Buffer.from("import type { FC } from 'react'\nexport const Button = 1\n");
+  const build = (version, compat, reactRange = '^19.1.0') => {
+    const vendor = { schema: 1, name: 'atomic-aui', files: [{ path: 'src/index.ts', bytes: source.length, sha256: hash(source) }] };
+    if (compat !== undefined) vendor.compat = compat;
+    const contents = new Map([['src/index.ts', source], ['VENDOR.json', Buffer.from(JSON.stringify(vendor))]]);
+    const inventory = new Map([...contents].map(([path, bytes]) => [path, { path, bytes: bytes.length, sha256: hash(bytes) }]));
+    return buildRelease({ contents, inventory, kitPackage: Buffer.from(JSON.stringify({ dependencies: { react: reactRange } })), version });
+  };
+  assert.equal(build('7.1.4').manifest.dependencies.react, undefined);
+  assert.throws(() => build('7.1.5'), /VENDOR\.json compat\.react/);
+  assert.throws(() => build('7.1.5', { react: '18.3.0' }, null), /\^19\.x\.y range/);
+  assert.throws(() => build('7.1.5', { react: '18.3.0' }, '^18.3.0'), /react \^19\.x\.y range/);
+  assert.throws(() => build('7.1.5', { react: '18.3.0' }, '~19.1.0'), /react \^19\.x\.y range/);
+  assert.equal(build('7.1.5', { react: '18.3.0' }).manifest.dependencies.react, '^19.1.0');
+  assert.equal(build('8.0.0', { react: '18.3.0' }).manifest.dependencies.react, '^19.1.0');
 });
 
 // The fixture's release, as one whose library needs React ^19 and also runs on 18.3.
@@ -433,8 +455,13 @@ test('solo add on React 18.3 keeps the pin, copies a peer-only pin, and refuses 
   await installSoloRelease(peer.client, react18Payload(), { mode: 'add' });
   assert.equal(JSON.parse(peer.files.get('package.json')).dependencies.react, '18.3.1');
 
-  for (const [pin, compat, message] of [['^18.2.0', { react: '18.3.0' }, /Pin react \^18\.3\.0 there/], ['18.3.1', null, /different major version/]]) {
-    const app = reactApp({ dependencies: { react: pin } });
+  for (const [field, pin, compat, message] of [
+    ['dependencies', '^18.2.0', { react: '18.3.0' }, /Pin react \^18\.3\.0 there/],
+    ['dependencies', '18.3.0-rc.0', { react: '18.3.0' }, /Pin react \^18\.3\.0 there/],
+    ['peerDependencies', '18.3.0-rc.0', { react: '18.3.0' }, /Pin react \^18\.3\.0 there/],
+    ['dependencies', '18.3.1', null, /different major version/],
+  ]) {
+    const app = reactApp({ [field]: { react: pin } });
     const before = new Map(app);
     const refused = soloMake(app);
     await assert.rejects(installSoloRelease(refused.client, react18Payload(compat), { mode: 'add' }), message);

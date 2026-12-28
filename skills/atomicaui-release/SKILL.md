@@ -131,11 +131,13 @@ and its port); `CLI_SRC` is the `src` folder next to the `src/index.js` it runs.
    fallback's combined `VENDOR.json` (recipe "Fallback"), which moves
    `source.commit` to NEW and records the guides.
 
-The kit's `VENDOR.json` may carry `"compat": { "react": "18.3.0" }`: the lowest
-React on an older major the library runs on, while the kit's own react range stays
-`^19`. The helper keeps the key; never drop it or put it in the release manifest.
-Adding it or changing it is a kit change the person approves first, backed by a
-run of the library on that version. `release` refuses anything but `X.Y.Z`.
+Before releasing 7.1.5 or later, the kit's `VENDOR.json` needs
+`"compat": { "react": "18.3.0" }`: the lowest React on an older major the
+library runs on. The release's react range must stay `^19.x.y`. The helper
+keeps the key; never drop it or put it in the release manifest. Adding it or
+changing it is a kit change the person approves first, backed by a run of the
+library on that version. Releases through 7.1.4 need no compatibility key.
+`release` refuses anything but `X.Y.Z`.
 
 ## Phase 4: write and save
 
