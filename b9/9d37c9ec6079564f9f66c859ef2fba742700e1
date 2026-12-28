@@ -1,0 +1,23 @@
+_vaults/figma-cli/wiki/make/status.md
+  s_89ca4843173525::t_1485e674e837f2 57
+  s_89ca4843173525::t_ac41dbd71e8b92 50,55
+_vaults/figma-cli/wiki/make/deploy.md
+  s_89ca4843173525::t_ac41dbd71e8b92 130
+  s_89ca4843173525::t_1485e674e837f2 105
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b99d37c9ec6079564f9f66c859ef2fba742700e1",
+  "prompts": {},
+  "sessions": {
+    "s_89ca4843173525": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bc24-32c0-7fb2-8137-140c45204cd7",
+        "model": "gpt-6-sol"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    }
+  }
+}
