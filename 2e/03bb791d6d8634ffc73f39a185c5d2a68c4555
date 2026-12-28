@@ -1,0 +1,21 @@
+src/make-durable.js
+  s_3c08931e5c5ae0::t_9138f6cd23d304 6-13,15-45,47-50,53-54,64-65,71-83,85
+tests/make-durable.test.js
+  s_3c08931e5c5ae0::t_bca4d624a58d23 1081-1133
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2e03bb791d6d8634ffc73f39a185c5d2a68c4555",
+  "prompts": {},
+  "sessions": {
+    "s_3c08931e5c5ae0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bb88-95e1-75c1-a092-0d85100f5a5d",
+        "model": "gpt-6-sol"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    }
+  }
+}
