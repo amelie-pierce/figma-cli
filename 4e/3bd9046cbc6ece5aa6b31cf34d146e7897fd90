@@ -1,0 +1,31 @@
+skills/figma-make-team/SKILL.md
+  s_d9486c00a2cc0e::t_29441b96e4dd18 108
+skills/atomicaui-release/SKILL.md
+  s_d9486c00a2cc0e::t_01f66289633310 134-138,191-194
+REFERENCE.md
+  s_d9486c00a2cc0e::t_01f66289633310 409-410,1199-1201
+  s_d9486c00a2cc0e::t_1feac4d24bf3a1 201,203-205,417
+  s_d9486c00a2cc0e::t_5f23b2747fa4ee 202,206,1202-1203,1205-1206
+_vaults/figma-cli/wiki/make/atomicaui-release.md
+  s_d9486c00a2cc0e::t_facea5bf11ee47 47-48
+  s_d9486c00a2cc0e::t_01f66289633310 42-43
+  s_d9486c00a2cc0e::t_1feac4d24bf3a1 44-45
+_vaults/figma-cli/wiki/make/write-cost.md
+  s_d9486c00a2cc0e::t_ffdbbc50d059c1 49
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4e3bd9046cbc6ece5aa6b31cf34d146e7897fd90",
+  "prompts": {},
+  "sessions": {
+    "s_d9486c00a2cc0e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bda5-8f80-7823-8ba0-3fb1bdc2ebd5",
+        "model": "gpt-6-sol"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    }
+  }
+}
