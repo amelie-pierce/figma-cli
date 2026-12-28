@@ -20,8 +20,8 @@ These examples are templates; choose paths/content for the actual requested work
 | Delete source through Make VFS (git mode) | `figma-cli make delete src/Old.ts --file KEY --expected-sha256 HASH` |
 | Save exact pending files as a Make version (git mode) | `figma-cli make save-version --file KEY --title "Reviewed edit" --expected-path src/App.tsx --expected-path src/New.ts --receipt-out receipt.json` |
 | Create the first version of a never-saved git-mode file | `figma-cli make write src/New.ts --file KEY --from - --first-version`, then `figma-cli make save-version --file KEY --first-version --since HEAD_FROM_STATUS --title "First version" --expected-path src/New.ts` |
-| Check whether new comments work (read-only) | `figma-cli make comments status --file KEY` |
-| Turn new comments back on after an older save | `figma-cli make comments repair --file KEY`, show the dry run, then the same with `--apply` on the person's yes |
+| Check whether the newest version has the chat entry new comments need (read-only) | `figma-cli make comments status --file KEY` |
+| Add the missing chat entry after an older save, so new comments can work again | `figma-cli make comments repair --file KEY`, show the dry run, then the same with `--apply` on the person's yes |
 | Verify expected session content | `figma-cli make verify --file KEY --manifest - --timeout 120000` |
 | Read project status: tree SHAs, solo/team mode, GitHub main, unreviewed commits, Push safety | `figma-cli make status --file KEY [--repo OWNER/REPO] --json` |
 | Turn team mode on (writes and saves only the marker) | `figma-cli make mode team --file KEY --repo OWNER/REPO [--first-version] [--dry-run]` |

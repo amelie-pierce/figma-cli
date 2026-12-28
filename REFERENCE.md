@@ -252,10 +252,15 @@ new comments off until the next Make chat turn or save. Every command that saves
 (`src/make-comment-entry.js`). It calls Make's own manual-save function, supplying
 the version that already exists when that function requests one. The entry lists
 files changed from the previous saved version (all files for a first version).
-For a checked save whose saved trees cannot be read, it falls back to the paths
-checked before saving; repair requires readable saved trees. The entry includes
-Make's line counts when available and uses the name of the person signed in to
-that Figma window.
+It includes Make's line counts when available and uses the name of the person
+signed in to that Figma window.
+
+After Make restarts a file's sandbox, the previous version can be gone from it.
+Only then does the entry use another file list, and `fileList` says which:
+`versions` (the two saved versions, the normal case), `save` (the paths a checked
+save such as a deploy compared; may be incomplete, without line counts) or `none`
+(a repair or plain `save-version`: the entry names no files, and Make's chat may
+not show it). Any other read failure adds no entry.
 
 Saving results carry `commentEntry`; deploy receipts keep it under `makeAfter`
 (or `batchSaved` for the first batch). `make status --json` uses `comments` for
@@ -263,7 +268,7 @@ the newest version's entry check. Entry state is separate from save success:
 
 | Entry state (`commentEntry.state`, or `comments.state` in `make status --json`) | Meaning | Next step |
 |---|---|---|
-| `present` | The chat has the entry for this exact version (ID, number and git SHA) | None |
+| `present` | The chat has the entry for this exact version (ID, number and git SHA). It does not prove that Make's comment box opens (`commenting UI unverified`) | Try a comment in Make if it matters |
 | `missing` | It has none, so new comments are off. The save is good and the exit code stays 0 | `make comments repair` |
 | `unknown` | Make could not be read, or was asked to add the entry and did not confirm it | `make comments status` |
 
@@ -278,7 +283,9 @@ makes no version, and works in solo and team mode. `deploy --verify` and
 - **An attempt is recorded before Make is called** (`~/.figma-cli/comment-entries/`)
   and never repeated by itself. After an unclear answer repair stops with
   `MAKE_COMMENTS_UNRESOLVED`; `--apply --retry-unresolved` reloads the Make tab
-  first and adds the entry only if it is still missing.
+  first and adds the entry only if it is still missing. It refuses with
+  `MAKE_COMMENTS_UNSAVED` when that tab holds unsaved work, or when that could
+  not be read.
 - **An unsupported Make build adds nothing.** Make's function has no public name;
   when not exactly one function has the expected wiring and arguments, the save
   stands and the state is `missing` with the reason.

@@ -108,7 +108,7 @@ function clientOn(page, t, { flats = {} } = {}) {
   client._durable = async (action, deadline) => { const made = await durable(action, deadline); if (action.type === 'save') page.pending = []; return made; };
   const old = new Map([['src/a.ts', { blob: 'o'.repeat(40), mode: '100644' }], ['src/same.ts', { blob: 's'.repeat(40), mode: '100644' }]]);
   const now = new Map([['src/a.ts', { blob: 'n'.repeat(40), mode: '100644' }], ['src/same.ts', { blob: 's'.repeat(40), mode: '100644' }]]);
-  client._flatTrees = async commits => commits.map((commit, i) => flats[commit] ?? (i ? now : old));
+  client._flatTrees = async commits => commits.map((commit, i) => flats[commit] ?? (i ? old : now));
   return { client, home, warnings };
 }
 
@@ -133,7 +133,7 @@ test('a checked save (deploy, mode switch, first version) gets its entry too, wi
   const before = flat({ 'src/a.ts': sha('1') }), after = flat({ 'src/a.ts': sha('2') });
   const page = makePage({ pending: ['src/a.ts'] });
   const { client } = clientOn(page, t);
-  client._flatTrees = async () => [before, new Map([...after, ['pnpm-lock.yaml', { mode: '100644', blob: sha('3') }]])];
+  client._flatTrees = async () => [new Map([...after, ['pnpm-lock.yaml', { mode: '100644', blob: sha('3') }]]), before];
   client._sandboxGit = () => ({ head: async () => sha('c'), reaches: async () => true });
   client._fileBridge = async () => ({ dispose: async () => {} });
   let statuses = 0;
@@ -151,16 +151,16 @@ test('a checked save (deploy, mode switch, first version) gets its entry too, wi
   assert.equal(page.creates.length, 1);
 
   // An override can replace a version whose git objects are gone.
-  const gone = makePage({ pending: ['src/a.ts'] });
-  const second = clientOn(gone, t).client;
-  Object.assign(second, { _sandboxGit: client._sandboxGit, _fileBridge: client._fileBridge, _flatTrees: async () => { throw new Error('no such object'); } });
+  const lost = makePage({ pending: ['src/a.ts'] });
+  const second = clientOn(lost, t).client;
+  Object.assign(second, { _sandboxGit: client._sandboxGit, _fileBridge: client._fileBridge, _flatTrees: async () => { throw gone(version(2).gitSha); } });
   let reads = 0;
   second.projectStatus = async () => {
     const persistence = (await second._driftState()).state;
     return { persistence, head: persistence.savedVersion, treeSource: 'saved-version', makeFlat: reads++ ? after : before, workingFlat: after, makeTree: sha('e'), workingTree: sha('e') };
   };
   assert.equal((await second.saveCheckedVersion('deploy', ['src/a.ts'], { listed: true })).commentEntry.state, 'present');
-  assert.deepEqual(gone.turns.at(-1).changedFiles.map(file => file.path), ['src/a.ts']);
+  assert.deepEqual(lost.turns.at(-1).changedFiles, [{ path: 'src/a.ts' }], 'no line counts: Make cannot count against a commit it no longer has');
 });
 
 // Each of these leaves a good save and says what is wrong with the entry.
@@ -187,7 +187,7 @@ test('a first save with edited existing files gets its entry only when the saved
       savedVersion: page.versions.at(-1)?.gitSha ?? null, pendingPaths: [], pendingCount: 0 } });
     client._fileBridge = async () => ({ dispose: async () => {} });
     client._sandboxGit = () => ({ head: async () => sha('9'), reaches: async () => true, commitTree: async () => 'tree', flatten: async () => from });
-    client._flatTrees = async () => [from, saved];
+    client._flatTrees = async () => [saved, from];
     client.projectStatus = async () => {
       const { state: persistence } = await client._driftState();
       return page.versions.length
@@ -273,10 +273,21 @@ test('saves and repairs of one file exclude each other, and an expired lock is t
   assert.equal((await client.repairCommentEntry({ apply: true })).applied, false);
 });
 
+// Make's sandbox as it is after a restart: the real tree reader over only the
+// commits still there.
+const gone = commit => new Error(`Make sandbox git object ${commit} is missing.`);
+const TREE = new Map([['src/a.ts', { blob: sha('1'), mode: '100644' }]]);
+const holding = (client, commits, failure) => {
+  delete client._flatTrees;
+  client._fileBridge = async () => { if (failure) throw new Error(failure); return { dispose: async () => {} }; };
+  client._sandboxGit = () => ({ flatten: async () => TREE,
+    commitTree: async commit => { if (!commits.includes(commit)) throw gone(commit); return commit; } });
+};
+
 const repairable = (page, t, options) => {
   const made = clientOn(page, t, options);
   const flat = new Map([['src/a.ts', { blob: sha('1'), mode: '100644' }]]);
-  made.client.projectStatus = async () => ({ makeFlat: flat, workingFlat: page.edited ? new Map([['src/a.ts', { blob: sha('9'), mode: '100644' }]]) : flat });
+  made.client.projectStatus = async () => ({ persistence: { pendingPaths: [...page.pending], isLoading: false, error: page.stateError ?? false }, makeFlat: flat, workingFlat: page.edited ? new Map([['src/a.ts', { blob: sha('9'), mode: '100644' }]]) : flat });
   made.client.reloadPage = async () => { page.reloads = (page.reloads ?? 0) + 1; page.onReload?.(); };
   return made;
 };
@@ -327,6 +338,118 @@ test('an attempt without a clear answer is never repeated by itself', async t =>
   await assert.rejects(client.repairCommentEntry({ apply: true }), { code: 'MAKE_COMMENTS_UNRESOLVED' });
   assert.equal((await client.repairCommentEntry({ apply: true, retryUnresolved: true })).applied, true);
   assert.deepEqual([page.nativeCalls, page.reloads], [2, 2]);
+});
+
+test('repair adds an entry without files when the version before is gone, and says so', async t => {
+  for (const options of [{}, { lostAfter: true }, { dropReply: expression => expression.includes('"type":"append"') }]) {
+    const page = makePage(options);
+    const { client, home } = repairable(page, t);
+    holding(client, [version(2).gitSha]);
+    const dry = await client.repairCommentEntry();
+    assert.deepEqual([dry.applied, dry.changedFiles, dry.fileList, page.nativeCalls, readAttempt(KEY, home)], [false, [], 'none', 0, null]);
+    assert.match(dry.summary, /names no files.*version before.*no longer in Make's sandbox/);
+    assert.equal(page.changesFrom, undefined, 'Make is not asked for a list against a commit it no longer has');
+    const done = await client.repairCommentEntry({ apply: true });
+    assert.deepEqual([done.applied, done.commentEntry.state, done.commentEntry.fileList], [true, 'present', 'none']);
+    assert.match(done.summary, /names no files.*commenting UI unverified|commenting UI unverified.*names no files/s);
+    assert.deepEqual([page.turns.at(-1).makeVersion.id, page.turns.at(-1).changedFiles], ['id-2', []]);
+    assert.equal((await client.repairCommentEntry({ apply: true })).applied, false);
+    assert.deepEqual([page.nativeCalls, page.creates.length, page.turns.length], [1, 0, 2]);
+  }
+});
+
+const NOT_GONE = [
+  ['the newest commit is missing', [version(1).gitSha]],
+  ['both commits are missing', []],
+  ['there is no connection', [version(1).gitSha, version(2).gitSha], 'No Make filesystem connection was observed; no files were written.'],
+  ['Make changed during the read', [version(1).gitSha, version(2).gitSha], 'Make state changed while reading its git objects.'],
+  ['another object of the version before is missing', [version(1).gitSha, version(2).gitSha], `Make sandbox git object ${sha('8')} is missing.`],
+];
+for (const [name, commits, failure] of NOT_GONE) {
+  test(`repair adds nothing when ${name}`, async t => {
+    const page = makePage();
+    const { client } = repairable(page, t);
+    holding(client, commits, failure);
+    await assert.rejects(client.repairCommentEntry(), /is missing|connection|state changed/);
+    await assert.rejects(client.repairCommentEntry({ apply: true }), { code: 'MAKE_COMMENTS_NOT_ADDED' });
+    assert.deepEqual([page.nativeCalls, page.turns.length], [0, 1]);
+  });
+}
+
+test('repair adds nothing when both versions name the same missing commit', async t => {
+  const page = makePage({ versions: [version(1), version(2, { gitSha: version(1).gitSha })] });
+  const { client } = repairable(page, t);
+  holding(client, []);
+  await assert.rejects(client.repairCommentEntry(), /is missing/);
+  assert.equal(page.nativeCalls, 0);
+});
+
+test('a plain save whose version before is gone gets an entry without files, never the save list as a diff', async t => {
+  const page = makePage({ pending: ['src/a.ts'] });
+  const { client, warnings } = clientOn(page, t);
+  holding(client, [version(3).gitSha]);
+  const saved = await client.saveVersion('Edit', ['src/a.ts']);
+  assert.deepEqual([saved.commentEntry.state, saved.commentEntry.fileList, page.turns.at(-1).changedFiles, page.creates.length], ['present', 'none', [], 1]);
+  assert.match(warnings.join(), /names no files/);
+
+  // A list with a stale pending path, and one that leaves out a file Make never lists.
+  for (const list of [{ changedFiles: ['src/a.ts', 'src/stale.ts'] }, { changedFiles: [], unlistedFiles: [{ path: 'AGENTS.md' }] }]) {
+    const other = makePage();
+    const second = clientOn(other, t).client;
+    holding(second, [version(3).gitSha]);
+    second._saveVersion = async () => {
+      other.versions.push(version(3));
+      return { threadId: THREAD, versionId: 'id-3', versionNumber: 3, gitSha: version(3).gitSha, previousGitSha: version(2).gitSha, ...list };
+    };
+    const result = await second.saveVersion('Edit', ['src/a.ts']);
+    assert.deepEqual([result.commentEntry.fileList, other.turns.at(-1).changedFiles, result.changedFiles], ['none', [], list.changedFiles]);
+  }
+});
+
+test('a save uses a fallback only for the version before, never after another failure', async t => {
+  const kinds = { saveVersion: '_saveVersion', saveCheckedVersion: '_saveCheckedVersion' };
+  for (const [method, inner] of Object.entries(kinds)) {
+    for (const [commits, failure, list] of [[[version(2).gitSha]], [[]], [[version(2).gitSha, version(3).gitSha], 'No Make filesystem connection was observed; no files were written.'],
+      [[version(3).gitSha], undefined, inner === '_saveVersion' ? 'none' : 'save']]) {
+      const page = makePage();
+      const { client } = clientOn(page, t);
+      holding(client, commits, failure);
+      client[inner] = async () => {
+        page.versions.push(version(3));
+        return { threadId: THREAD, versionId: 'id-3', versionNumber: 3, gitSha: version(3).gitSha, previousGitSha: version(2).gitSha, changedFiles: ['src/a.ts'],
+          ...(inner === '_saveCheckedVersion' ? { compared: ['src/a.ts'] } : {}) };
+      };
+      const { commentEntry } = await client[method]('Edit', ['src/a.ts'], { listed: true });
+      assert.deepEqual([commentEntry.state, commentEntry.fileList, page.nativeCalls], list ? ['present', list, 1] : ['missing', undefined, 0], `${method} ${commits.length} ${failure}`);
+      if (list === 'save') {
+        assert.deepEqual(page.turns.at(-1).changedFiles, [{ path: 'src/a.ts' }]);
+        assert.match(describeCommentEntry(commentEntry, KEY), /may be incomplete/);
+      }
+    }
+  }
+});
+
+test('a retry never reloads a tab that may hold unsaved work', async t => {
+  for (const [options, reason] of [[{ edited: true }, /src\/a\.ts/], [{ pending: ['src/tab-only.ts'] }, /src\/tab-only\.ts/], [{ stateError: true }, /could not be read/]]) {
+    const page = makePage(options);
+    const { client, home } = repairable(page, t);
+    writeAttempt({ fileKey: KEY, versionId: 'id-2', at: new Date().toISOString(), state: 'unresolved' }, home);
+    await assert.rejects(client.repairCommentEntry({ apply: true, retryUnresolved: true }),
+      error => error.code === 'MAKE_COMMENTS_UNSAVED' && reason.test(error.message));
+    assert.deepEqual([page.reloads, page.nativeCalls, readAttempt(KEY, home).state], [undefined, 0, 'unresolved']);
+  }
+  // Unsaved work does not stop a first repair: it reloads nothing.
+  const page = makePage({ edited: true });
+  const { client } = repairable(page, t);
+  assert.equal((await client.repairCommentEntry({ apply: true })).applied, true);
+  assert.equal(page.reloads, undefined);
+});
+
+test('an entry that is there is not called proof that commenting works', () => {
+  const text = describeCommentEntry({ state: 'present', versionNumber: 4 }, KEY);
+  assert.match(text, /entry for version 4/);
+  assert.match(text, /commenting UI unverified/);
+  assert.doesNotMatch(text, /Comments: on/);
 });
 
 test('repair refuses when the page cannot prove the state', async t => {

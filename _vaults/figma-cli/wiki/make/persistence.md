@@ -6,7 +6,7 @@ date: 2026-12-28
 
 # Make persistence and durable git writes
 
-Updated 2026-12-28: both client save methods run through `saveWithEntry` (`src/make-client.js:1526`, `src/make-client.js:1659`). `messagesForVersionHistory` holds the typed chat entries; Make's version list is a React hook value (`src/make-comment-entry.js:53`, `src/make-comment-entry.js:64`). The user contract, entry states and repair limits are in [the command reference](../../../../REFERENCE.md#make-saving-modes-and-write-commands).
+Updated 2026-12-28: both client save methods run through `saveWithEntry` (`src/make-client.js:1526`, `src/make-client.js:1659`). `messagesForVersionHistory` holds the typed chat entries; Make's version list is a React hook value (`src/make-comment-entry.js:54`, `src/make-comment-entry.js:65`). An entry's presence, its file list's source (`fileList`) and a working comment box are three separate facts; only the exact missing-previous-version error leads to a fallback list (`changedFiles` in `src/make-comment-entry.js`). The user contract, entry states and repair limits are in [the command reference](../../../../REFERENCE.md#make-saving-modes-and-write-commands).
 
 Updated 2026-12-28: after a non-deploy `saveCheckedVersion` save, including a first save or `make mode team|solo`, the saved tree must equal the checked content with an existing file at its base mode and a new file at `100644`, and the working copy must equal the saved tree (`treeWithBaseModes`, `src/make-client.js`). Files whose mode the listing-based read had wrong are named under `modeOnly`. This proves the saved content is what was read just before the save; it does not prove who wrote it.
 
