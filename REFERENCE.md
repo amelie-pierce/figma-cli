@@ -251,8 +251,11 @@ new comments off until the next Make chat turn or save. Every command that saves
 `atomicaui add`/`upgrade`) now attempts to add that entry after its own save checks
 (`src/make-comment-entry.js`). It calls Make's own manual-save function, supplying
 the version that already exists when that function requests one. The entry lists
-files that differ between the two saved versions, with Make's line counts when
-available, under the name of the person signed in to that Figma window.
+files changed from the previous saved version (all files for a first version).
+For a checked save whose saved trees cannot be read, it falls back to the paths
+checked before saving; repair requires readable saved trees. The entry includes
+Make's line counts when available and uses the name of the person signed in to
+that Figma window.
 
 Saving results carry `commentEntry`; deploy receipts keep it under `makeAfter`
 (or `batchSaved` for the first batch). `make status --json` uses `comments` for
@@ -265,8 +268,9 @@ the newest version's entry check. Entry state is separate from save success:
 | `unknown` | Make could not be read, or was asked to add the entry and did not confirm it | `make comments status` |
 
 `make comments status` only reads (exit 0 present, 2 missing, 1 unknown).
-`make comments repair` is a dry run that shows the version, the changed files and
-the Figma name the entry will carry, which may not be the person who saved;
+When the entry is missing, `make comments repair` is a dry run that shows the
+version, the changed files and the Figma name the entry will carry, which may
+not be the person who saved;
 `--apply` adds the entry. It covers only the newest version, changes no code,
 makes no version, and works in solo and team mode. `deploy --verify` and
 `--resume` read the entry state but never add an entry for an earlier save.
@@ -314,9 +318,11 @@ The CLI checks that `--since` is in the sandbox HEAD's history and that the
 expected paths equal exactly the paths that differ between that commit's tree
 and the working copy. It rechecks Make's state and the sandbox HEAD, then calls
 `createVersion`. Finally it waits until Make reports the new baseline with no
-pending changes, and checks that the saved version's tree equals the working
-tree it checked. The result has `firstVersion: true`, `previousGitSha: null`,
-`since`, `tree` and `verification: "first-version-clean-baseline; saved-tree-matched"`.
+pending changes, and checks the saved tree against the checked content with
+existing files at their prior modes and new files at `100644`. The result has
+`firstVersion: true`, `previousGitSha: null`, `since`, `tree` and
+`verification: "first-version-clean-baseline; saved-tree-matched"`; `modeOnly`
+names paths whose mode the working-copy read could not determine.
 Root `AGENTS.md` and `CLAUDE.md` get no exception here: they appear in that
 difference like any other path. After the first version, use the commands
 without the flag.
@@ -365,7 +371,8 @@ GitHub. It reports:
     the content check could not run, so the raw list counts.
   - The saved tree is read from the version's own commit in the sandbox's
     `.git` objects (loose or packed), so file modes are exact. Make commits
-    template files as `100755` and later edits as `100644`.
+    template files as `100755`, keeps an existing file's mode when edited,
+    and gives new files `100644`.
   - The working tree re-hashes every file under the project root, hidden ones
     included. A file whose blob equals the saved tree keeps that mode; any
     other file takes `100644`.
