@@ -360,9 +360,9 @@ export function buildStatus({ fileKey, make, marker, repo, linked, github, githu
     const lost = differingPaths(make.workingFlat, github.main.flat, added).filter(path => notSaved.has(path));
     let mirror;
     if (treeOf(make.workingFlat) === treeOf(github.main.flat)) mirror = { state: 'safe', reason: 'Push would change nothing: the Make working copy equals main' };
-    else if (github.truncated) mirror = { state: 'unknown', reason: 'too many commits on main to check' };
     else if (make.treeSource !== 'saved-version') mirror = { state: 'unknown', reason: 'Make\'s saved version cannot be read' };
     else if (lost.length) mirror = { state: 'unsafe', reason: `Push would overwrite ${lost.length} path(s) on main that Make's saved version does not hold` };
+    else if (github.truncated) mirror = { state: 'unknown', reason: 'too many commits on main to check' };
     else mirror = { state: 'safe', reason: 'Push would replace only content Make\'s saved version also holds' };
     if (mirror.state === 'safe' && workingDiffers) mirror.reason += '; unsaved Make changes would be pushed';
 

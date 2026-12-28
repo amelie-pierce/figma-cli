@@ -430,8 +430,8 @@ GitHub. It reports:
   - `permission` (`admin` … `none`); only `admin` may deploy;
   - `mirror`: whether Make's Push, which sends the working copy, would overwrite
     content on `main` that Make's saved version does not hold (`safe`, `unsafe`
-    or `unknown`). Only content decides, never a commit's author or whether
-    `main` has moved. Repo-only files such as `_vaults/` count, because a Push
+    or `unknown`). A path that would be lost is `unsafe` even when the commit list is truncated; with nothing lost, a truncated list is `unknown`. A commit's author and whether
+    `main` has moved do not decide the verdict. Repo-only files such as `_vaults/` count, because a Push
     deletes them; a team marker only Make ever had does not. An unreadable saved
     version is `unknown` unless the working copy equals `main`. A default branch
     other than `main` is flagged.

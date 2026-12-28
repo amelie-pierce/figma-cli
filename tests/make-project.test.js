@@ -431,6 +431,10 @@ describe('make status', () => {
     let { result } = await status({ make: makeSide({ saved: A }),
       routes: repoRoutes({ main: B, commits: Array.from({ length: 100 }, (_, i) => ({ sha: i.toString(16).padStart(40, '0'), author: { login: 'figma[bot]' } })) }) });
     assert.equal(result.github.truncated, true);
+    assert.equal(result.github.mirror.state, 'unsafe');
+    ({ result } = await status({ make: makeSide({ saved: A, working: B }),
+      routes: repoRoutes({ main: A, commits: Array.from({ length: 100 }, (_, i) => ({ sha: i.toString(16).padStart(40, '0'), author: { login: 'figma[bot]' } })) }) }));
+    assert.equal(result.github.truncated, true);
     assert.equal(result.github.mirror.state, 'unknown');
     ({ result } = await status({ make: makeSide({ saved: A }), routes: repoRoutes({ main: A, base: A, commits: [], compareStatus: 'diverged' }) }));
     assert.ok(result.attention.includes('main no longer descends from make-deploy/2'));

@@ -1461,19 +1461,14 @@ export class MakeClient {
     }, { durable: true });
   }
 
-  // Every planned path must hold its plan hash now. The inventory hashes most
-  // paths; one it never reads (dot files, root lockfiles) is read from the
-  // client VFS, the content createVersion commits. Never the receipt, never the
-  // pending list. A path that cannot be read back is named and refuses the save.
-  async _requirePlannedContent(status, plannedContent) {
+  async _requirePlannedContent(status, plannedContent, checkClient = false) {
     const sha = status.workingSha256 ?? new Map();
     const wrong = [];
     const unread = [];
     const read = [];
     for (const [path, planned] of plannedContent) {
-      if (sha.has(path)) { if (sha.get(path) !== planned) wrong.push(path); }
-      else if (planned !== null || treeHidden(path)) read.push([path, planned]);
-      else continue;
+      if ((checkClient || sha.has(path)) && (sha.get(path) ?? null) !== planned) wrong.push(path);
+      if (checkClient || (!sha.has(path) && (planned !== null || treeHidden(path)))) read.push([path, planned]);
     }
     if (read.length) {
       await this._operation(async deadline => {
@@ -1663,7 +1658,7 @@ export class MakeClient {
   async _saveCheckedVersion(title, expectedPaths, { firstVersion = false, since, listed = false, overrideMake, makeManaged = false, verifiedContent, landedContent, plannedContent }) {
     let before = await this.projectStatus();
     if (listed) before = await this.settleCheckedStatus(before, { overrideMake, plannedPaths: expectedPaths, verifiedContent, landedContent });
-    if (plannedContent) await this._requirePlannedContent(before, plannedContent);
+    if (plannedContent) await this._requirePlannedContent(before, plannedContent, !!overrideMake);
     const state = requireGitMode(before.persistence, { firstVersion, overrideMake });
     if (overrideMake) await this._operation(async deadline => {
       const bridge = await this._fileBridge(deadline);

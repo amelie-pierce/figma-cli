@@ -1639,37 +1639,51 @@ test('override save binds sandbox head and exact working-copy diff before create
 // The set of differing paths is the same whatever a protected path now holds
 // when the sandbox commit is older, so its reviewed content is checked too.
 test('override save refuses protected content that changed after review before createVersion', async () => {
-  const config = '.figma/make/config.json';
   const entry = digit => ({ mode: '100644', blob: digit.repeat(40) });
-  const headFlat = new Map([...sinceFlat, [config, entry('6')]]);
   const edited = new Map([...sinceFlat, ['src/App.tsx', entry('5')]]);
-  const pin = { savedVersion: base, head, expectedDiff: [config, 'src/App.tsx'], allowedPaths: ['src/App.tsx'] };
-  // held: what the working copy holds at the save; reviewed: what the plan recorded.
-  const run = async (reviewed, held) => {
-    const workingFlat = held === null ? edited : new Map([...edited, [config, { mode: '100644', blob: gitBlobSha(Buffer.from(held)) }]]);
+  const run = async (path, reviewed, held, clientHeld = held) => {
+    const headFlat = new Map([...sinceFlat, [path, entry('6')]]);
+    const pin = { savedVersion: base, head, expectedDiff: [path, 'src/App.tsx'], allowedPaths: ['src/App.tsx'] };
+    const workingFlat = held === null ? edited : new Map([...edited, [path, { mode: '100644', blob: gitBlobSha(Buffer.from(held)) }]]);
     const pending = state(['src/App.tsx']);
     const before = savedStatus({ persistence: pending, makeFlat: headFlat, workingFlat,
-      workingSha256: new Map(held === null ? [] : [[config, hash(held)]]) });
+      workingSha256: new Map(held === null ? [] : [[path, hash(held)]]) });
     const { client, calls } = checkedClient({ before, drift: [pending, { ...state(), savedVersion: next }] });
     client._sandboxGit = () => ({ head: async () => head, reaches: async () => true, commitTree: async () => 'recorded-tree', flatten: async () => headFlat });
     client._settleTracker = async current => current;
     const durable = client._durable;
-    client._durable = async action => (action.type === 'read' ? { exists: held !== null, content: held } : durable(action));
+    const reads = [];
+    client._durable = async action => {
+      if (action.type !== 'read') return durable(action);
+      reads.push(action.path);
+      if (clientHeld instanceof Error) throw clientHeld;
+      return { exists: clientHeld !== null, content: clientHeld };
+    };
     const queue = [before, { ...afterStatus(), makeFlat: workingFlat, workingFlat }];
     client.projectStatus = async () => (queue.length > 1 ? queue.shift() : queue[0]);
     const result = await client.saveCheckedVersion('Override', pin.allowedPaths, { listed: true, overrideMake: pin,
-      plannedContent: new Map([[config, reviewed === null ? null : hash(reviewed)]]) }).catch(cause => cause);
-    return { result, created: calls.filter(call => call[0] === 'action').length };
+      plannedContent: new Map([[path, reviewed === null ? null : hash(reviewed)]]) }).catch(cause => cause);
+    return { result, reads, created: calls.filter(call => call[0] === 'action').length };
   };
-  for (const [reviewed, held] of [['config2', 'config3'], ['config2', null], [null, 'config3']]) {
-    const { result, created } = await run(reviewed, held);
-    assert.match(result.message, /differs from the plan.*\.figma\/make\/config\.json.*version refused/, `${reviewed} -> ${held}`);
-    assert.equal(created, 0, `${reviewed} -> ${held}`);
-  }
-  for (const same of ['config2', null]) {
-    const { result, created } = await run(same, same);
-    assert.equal(result.verification, 'saved-version-clean-baseline; saved-content-matched', String(same));
-    assert.equal(created, 1);
+  for (const path of ['.figma/make/config.json', '.figma-cli/project.json']) {
+    for (const [reviewed, held, clientHeld] of [
+      ['config2', 'config3', 'config3'], ['config2', null, null], [null, 'config3', 'config3'],
+      ['config2', 'config2', 'config3'], ['config2', 'config2', null], [null, null, 'config3'],
+    ]) {
+      const { result, reads, created } = await run(path, reviewed, held, clientHeld);
+      assert.match(result.message, /differs from the plan.*version refused/, `${path}: ${reviewed} -> ${held}, ${clientHeld}`);
+      assert.equal(created, 0, path);
+      assert.deepEqual(reads, [path]);
+    }
+    for (const same of ['config2', null]) {
+      const { result, reads, created } = await run(path, same, same);
+      assert.equal(result.verification, 'saved-version-clean-baseline; saved-content-matched', `${path}: ${same}`);
+      assert.equal(created, 1);
+      assert.deepEqual(reads, [path]);
+    }
+    const unreadable = await run(path, 'config2', 'config2', new Error('read failed'));
+    assert.match(unreadable.result.message, /could not read back.*version refused/);
+    assert.equal(unreadable.created, 0);
   }
 });
 
