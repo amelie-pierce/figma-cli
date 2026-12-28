@@ -52,7 +52,7 @@ Make keeps three copies of the marker: the open tab's own store (client VFS), th
 
 `buildStatus` (`src/make-project.js:250`) derives:
 - the relation from the saved tree;
-- `mirror` from content (`buildStatus`, `src/make-project.js:350`): `differingPaths` compares the working and saved flats separately with `main`. See the [status contract](../../../../REFERENCE.md#make-project-status-and-soloteam-mode) for the path exclusions and verdicts;
+- `mirror` from content (`buildStatus`, `src/make-project.js:350`): `differingPaths` compares the working and saved flats separately with `main`. A working copy equal to `main` is `safe` even when the commit list is truncated, because Push changes nothing; otherwise, a truncated list with no lost path is `unknown`. See the [status contract](../../../../REFERENCE.md#make-project-status-and-soloteam-mode) for the path exclusions and verdicts;
 - LFS paths (root `.gitattributes`), compared outside the tree join, since Make stores the pointer and Push the raw bytes (T7).
 - a team marker in Make that `main` lacks is left out of the relation and `differingPaths` (`markerOutsideMain`), as [deploy.md](deploy.md) does; the [status contract](../../../../REFERENCE.md#make-project-status-and-soloteam-mode) owns the mirror rule.
 
