@@ -358,7 +358,7 @@ export function saveWithEntry(client, save) {
     }
     const { threadId, ...version } = saved;
     const target = { fileKey: client.fileKey, threadId, versionId: version.versionId, versionNumber: version.versionNumber, gitSha: version.gitSha, title: version.title };
-    version.commentEntry = threadId ? await addEntry(client, target, { base: version.previousGitSha ?? version.since ?? null, commit: version.gitSha }, { home, assertLease })
+    version.commentEntry = threadId ? await addEntry(client, target, { base: version.previousGitSha ?? null, commit: version.gitSha }, { home, assertLease })
       : { state: 'unknown', versionId: version.versionId, versionNumber: version.versionNumber, gitSha: version.gitSha, reason: 'the save did not report its chat' };
     if (version.commentEntry.state !== 'present' || version.commentEntry.fileList === 'none') client.warn(`Saved version ${version.versionNumber}. ${describeCommentEntry(version.commentEntry, client.fileKey)}`);
     return version;

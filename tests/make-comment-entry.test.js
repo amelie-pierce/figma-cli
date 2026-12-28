@@ -178,10 +178,11 @@ const afterSave = [
 ];
 test('a first save with edited existing files gets its entry only when the saved version is verified', async t => {
   const file = (mode, blob) => ({ mode, blob: sha(blob) });
-  const from = new Map([['src/App.tsx', file('100755', '1')]]);
-  const read = new Map([['src/App.tsx', file('100644', '2')]]);
-  const kept = new Map([['src/App.tsx', file('100755', '2')]]);
-  for (const [saved, verified] of [[kept, true], [read, false], [new Map([['src/App.tsx', file('100755', '3')]]), false]]) {
+  const unchanged = ['src/unchanged.ts', file('100644', '4')];
+  const from = new Map([['src/App.tsx', file('100755', '1')], unchanged]);
+  const read = new Map([['src/App.tsx', file('100644', '2')], unchanged]);
+  const kept = new Map([['src/App.tsx', file('100755', '2')], unchanged]);
+  for (const [saved, verified] of [[kept, true], [read, false], [new Map([['src/App.tsx', file('100755', '3')], unchanged]), false]]) {
     const page = makePage({ versions: [], entries: [] });
     page.messages.push({ id: 'request', userId: ME });
     const { client } = clientOn(page, t);
@@ -189,7 +190,7 @@ test('a first save with edited existing files gets its entry only when the saved
       savedVersion: page.versions.at(-1)?.gitSha ?? null, pendingPaths: [], pendingCount: 0 } });
     client._fileBridge = async () => ({ dispose: async () => {} });
     client._sandboxGit = () => ({ head: async () => sha('9'), reaches: async () => true, commitTree: async () => 'tree', flatten: async () => from });
-    client._flatTrees = async () => [saved, from];
+    client._flatTrees = async commits => commits.map((_, index) => index ? from : saved);
     client.projectStatus = async () => {
       const { state: persistence } = await client._driftState();
       return page.versions.length
@@ -202,7 +203,9 @@ test('a first save with edited existing files gets its entry only when the saved
     if (verified) {
       assert.equal(outcome.commentEntry.state, 'present');
       assert.equal(Object.hasOwn(outcome.commentEntry, 'fileList'), false);
-      assert.deepEqual([page.turns.length, page.turns[0].makeVersion.id, page.turns[0].changedFiles[0].path], [1, outcome.versionId, 'src/App.tsx']);
+      assert.deepEqual([page.turns.length, page.turns[0].makeVersion.id], [1, outcome.versionId]);
+      assert.deepEqual(page.turns[0].changedFiles, [{ path: 'src/App.tsx' }, { path: 'src/unchanged.ts' }]);
+      assert.equal(page.changesFrom, undefined);
     } else {
       assert.match(outcome.message, /was created but its baseline or tree was not verified/);
       assert.equal(outcome.version.commentEntry.state, 'unknown');
