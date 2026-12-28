@@ -248,15 +248,17 @@ version also has an entry in the Make chat. Make's own save writes both;
 `createVersion` writes only the version, so every figma-cli save used to leave
 new comments off until the next Make chat turn or save. Every command that saves
 (`save-version`, `deploy`, `mode`, `sync`, `atomicaui release` and solo
-`atomicaui add`/`upgrade`) now adds that entry right after its own save checks
-(`src/make-comment-entry.js`). It calls Make's own manual-save function with the
-version that already exists, never a request built by hand, and lists the files
-that differ between the two saved versions with Make's own line counts. The entry
-shows the name of the person signed in to that Figma window.
+`atomicaui add`/`upgrade`) now attempts to add that entry after its own save checks
+(`src/make-comment-entry.js`). It calls Make's own manual-save function, supplying
+the version that already exists when that function requests one. The entry lists
+files that differ between the two saved versions, with Make's line counts when
+available, under the name of the person signed in to that Figma window.
 
-The result, receipt and `make status` carry `commentEntry`, apart from the save:
+Saving results carry `commentEntry`; deploy receipts keep it under `makeAfter`
+(or `batchSaved` for the first batch). `make status --json` uses `comments` for
+the newest version's entry check. Entry state is separate from save success:
 
-| `commentEntry.state` | Meaning | Next step |
+| Entry state (`commentEntry.state`, or `comments.state` in `make status --json`) | Meaning | Next step |
 |---|---|---|
 | `present` | The chat has the entry for this exact version (ID, number and git SHA) | None |
 | `missing` | It has none, so new comments are off. The save is good and the exit code stays 0 | `make comments repair` |
@@ -279,7 +281,8 @@ makes no version, and works in solo and team mode. `deploy --verify` and
 - **One writer at a time.** Saves and repairs of one file exclude each other on one
   computer (`MAKE_SAVE_LOCKED`). The lock cannot see other computers, so agree on
   one person who saves or repairs a file.
-- **Older figma-cli versions still turn comments off** with each save.
+- **Everyone who saves must update figma-cli.** An older version can leave the
+  newest version without an entry again, including when used by an automated copy.
 
 **Stale pending paths.** Make can keep listing a path after identical content
 was saved. Each listed path is proven on its own from a stable saved-version

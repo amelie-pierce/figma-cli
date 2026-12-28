@@ -1513,8 +1513,8 @@ export class MakeClient {
     return blobs;
   }
 
-  // Every saver ends in saveVersion or saveCheckedVersion. Both add the chat
-  // entry Make needs for comments after their own checks (make-comment-entry.js).
+  // Every saver ends in saveVersion or saveCheckedVersion. Both attempt the
+  // chat entry Make needs for comments after their own checks (make-comment-entry.js).
   saveVersion(title, expectedPaths) {
     saveRequest(title, expectedPaths);
     return saveWithEntry(this, () => this._saveVersion(title, expectedPaths));
