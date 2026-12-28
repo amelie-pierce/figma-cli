@@ -1,0 +1,35 @@
+src/make-comment-entry.js
+  s_4b3bf72d3c9dbe::t_e44b426c92df1c 7-8,294,310,405-407,438
+REFERENCE.md
+  s_4b3bf72d3c9dbe::t_e44b426c92df1c 259-261
+CHANGELOG.md
+  s_4b3bf72d3c9dbe::t_e44b426c92df1c 8
+tests/make-comment-entry.test.js
+  s_4b3bf72d3c9dbe::t_c2092fe80494bb 148,204
+  s_4b3bf72d3c9dbe::t_e44b426c92df1c 128,304,313,470-483
+  s_278a3041bbc967::t_83de2410460818 484-485
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "bef606508507fbfad93535d6a5716b43c4f297a1",
+  "prompts": {},
+  "sessions": {
+    "s_278a3041bbc967": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a2c2c991-8cd5-4803-89d7-4171a055e6bd",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    },
+    "s_4b3bf72d3c9dbe": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bbbe-dcee-7183-a356-fbab6b52d4e2",
+        "model": "gpt-6-sol"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    }
+  }
+}
