@@ -31,6 +31,12 @@ const sameIgnoringLineEndings = (a, b) => typeof a === 'string' && typeof b === 
   a.replace(/\r\n/g, '\n') === b.replace(/\r\n/g, '\n');
 const treeHidden = path => path.split('/').some(part => part.startsWith('.')) || TREE_HIDDEN_ROOT_FILES.includes(path);
 
+// Make's listing shows no file modes, so workingFlat reads every changed file as
+// 100644. Make keeps the mode of a file that already exists and gives 100644 to
+// a new one (live saves, 2026-12-28). This is the tree of the same content with those modes.
+const treeWithBaseModes = (flat, baseFlat) => treeOf(new Map([...flat].map(([path, entry]) =>
+  [path, { ...entry, mode: baseFlat.get(path)?.mode ?? '100644' }])));
+
 // The validated, normalised form of a batch's items; throws before anything is read or written.
 function batchPlan(items) {
   if (!Array.isArray(items) || !items.length || items.length > MAX_BATCH_FILES) {
@@ -1756,11 +1762,12 @@ export class MakeClient {
       // Make rewrote itself (its own reinstall of pnpm-lock.yaml) can keep
       // 100755 where the working tree guessed 100644 (scratch, 2026-10-15).
       const contentDiffers = (a, b) => [...new Set([...a.keys(), ...b.keys()])].filter(path => !unread(path) && a.get(path)?.blob !== b.get(path)?.blob);
+      const expectedTree = deploySave ? before.workingTree : treeWithBaseModes(before.workingFlat, baseFlat);
       const differs = deploySave
         ? contentDiffers(after.makeFlat, before.workingFlat).length || contentDiffers(after.workingFlat, after.makeFlat).length
-        : after.makeTree !== before.workingTree || after.workingTree !== after.makeTree;
-      if (differs) throw new Error(`saved tree ${after.makeTree} differs from the checked working tree ${before.workingTree}`);
-      const modeOnly = listed ? [...after.makeFlat].filter(([path, entry]) => before.workingFlat.get(path)?.mode !== entry.mode).map(([path]) => path).sort() : [];
+        : after.makeTree !== expectedTree || after.workingTree !== after.makeTree;
+      if (differs) throw new Error(`saved tree ${after.makeTree} differs from the checked working tree ${expectedTree}`);
+      const modeOnly = listed || !deploySave ? [...after.makeFlat].filter(([path, entry]) => before.workingFlat.get(path)?.mode !== entry.mode).map(([path]) => path).sort() : [];
       return { ...saved, compared: changedFiles, tree: after.makeTree, ...(modeOnly.length ? { modeOnly } : {}),
         verification: `${firstVersion ? 'first-version' : 'saved-version'}-clean-baseline; saved-${deploySave ? 'content' : 'tree'}-matched` };
     } catch (cause) {

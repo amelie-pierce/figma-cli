@@ -8,6 +8,7 @@ import { program } from '../src/lib/cli-core.js';
 import '../src/commands/make.js';
 import { MakeClient } from '../src/make-client.js';
 import { acquireDeployLock } from '../src/make-deploy-lock.js';
+import { treeOf } from '../src/make-project.js';
 import { commentEntryPageAction, describeCommentEntry, entryFiles, judgeEntry, readAttempt, saveLockKey, writeAttempt } from '../src/make-comment-entry.js';
 
 const sha = letter => letter.repeat(40);
@@ -68,7 +69,7 @@ function makePage({ versions = [version(1), version(2)], entries = [1], pending 
   page.fibers = () => {
     const baseline = page.baseline ?? page.versions.at(-1)?.gitSha;
     const list = page.lists ?? [{ loading: { isLoaded: true }, favoritedVersions: [], recentVersions: [...page.versions].reverse() }];
-    const props = [{ codeFileChanges: { isGitSourceOfTruth: true, hasBaseline: true, baselineMakeVersionGitSha: baseline, changedFiles: page.pending.map(path => ({ path })), isLoading: false, error: null } },
+    const props = [{ codeFileChanges: { isGitSourceOfTruth: true, hasBaseline: page.versions.length > 0, baselineMakeVersionGitSha: baseline, changedFiles: page.pending.map(path => ({ path })), isLoading: false, error: null } },
       { chatController: page.chat, featureType: 'figmake', messagesForVersionHistory: page.turns, generationInProgress: page.busy }, { workload: page.workload }];
     const fibers = props.map(memoizedProps => ({ memoizedProps, child: null, sibling: null, memoizedState: null }));
     let hook = null;
@@ -173,6 +174,40 @@ const afterSave = [
   ['an AI turn runs', { busy: true }, 'missing', /AI turn is running/],
   ['Make fails after it has the version', { lostBefore: true }, 'unknown', /db commit failed/],
 ];
+test('a first save with edited existing files gets its entry only when the saved version is verified', async t => {
+  const file = (mode, blob) => ({ mode, blob: sha(blob) });
+  const from = new Map([['src/App.tsx', file('100755', '1')]]);
+  const read = new Map([['src/App.tsx', file('100644', '2')]]);
+  const kept = new Map([['src/App.tsx', file('100755', '2')]]);
+  for (const [saved, verified] of [[kept, true], [read, false], [new Map([['src/App.tsx', file('100755', '3')]]), false]]) {
+    const page = makePage({ versions: [], entries: [] });
+    page.messages.push({ id: 'request', userId: ME });
+    const { client } = clientOn(page, t);
+    client._driftState = async () => ({ state: { mode: 'git', hasBaseline: page.versions.length > 0, isLoading: false, error: false,
+      savedVersion: page.versions.at(-1)?.gitSha ?? null, pendingPaths: [], pendingCount: 0 } });
+    client._fileBridge = async () => ({ dispose: async () => {} });
+    client._sandboxGit = () => ({ head: async () => sha('9'), reaches: async () => true, commitTree: async () => 'tree', flatten: async () => from });
+    client._flatTrees = async () => [from, saved];
+    client.projectStatus = async () => {
+      const { state: persistence } = await client._driftState();
+      return page.versions.length
+        ? { persistence, head: persistence.savedVersion, treeSource: 'saved-version', makeFlat: saved, workingFlat: saved, makeTree: treeOf(saved), workingTree: treeOf(saved) }
+        : { persistence, head: sha('9'), treeSource: 'sandbox-head', makeFlat: from, workingFlat: read, makeTree: treeOf(from), workingTree: treeOf(read) };
+    };
+    const outcome = await client.saveFirstVersion('First', ['src/App.tsx'], { since: sha('9') }).catch(error => error);
+    assert.equal(page.creates.length, 1);
+    assert.equal(page.nativeCalls, verified ? 1 : 0);
+    if (verified) {
+      assert.equal(outcome.commentEntry.state, 'present');
+      assert.deepEqual([page.turns.length, page.turns[0].makeVersion.id, page.turns[0].changedFiles[0].path], [1, outcome.versionId, 'src/App.tsx']);
+    } else {
+      assert.match(outcome.message, /was created but its baseline or tree was not verified/);
+      assert.equal(outcome.version.commentEntry.state, 'unknown');
+      assert.equal(page.turns.length, 0);
+    }
+  }
+});
+
 for (const [name, options, expected, reason] of afterSave) {
   test(`the save stays good when ${name}`, async t => {
     const page = makePage({ pending: ['src/a.ts'], ...options });

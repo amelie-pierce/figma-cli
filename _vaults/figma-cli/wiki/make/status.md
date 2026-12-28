@@ -11,8 +11,8 @@ date: 2026-12-09
 ## Tree SHAs
 
 - **Saved tree.** Read from the saved version's own commit in the sandbox `.git` (`src/make-client.js:839`, reader `src/sandbox-git.js:99`). Loose and packed objects (with deltas) are supported; every object is hash-checked. Without a saved baseline, the sandbox HEAD (loose ref or `packed-refs`) is used.
-- **Why not re-hash bytes:** Make commits template files as `100755` and files written or edited later as `100644`, and Push mirrors the modes. Bytes hashed with default modes give a different tree (scratch test T6, 2026-10-14). The bridge listing exposes no mode: its `permissions` field was `4` on a `100755` file.
-- **Working tree.** Every file under the project root is re-hashed. A blob equal to the saved tree keeps that mode; anything else takes `100644` (`src/make-project.js:137`). Live, both scratch and Hinge working trees equalled their saved/head trees.
+- **Why not re-hash bytes:** Make commits template files as `100755` and new files as `100644`, keeps an existing file's mode when it is edited (live saves, 2026-12-28; the earlier note that edited files become `100644` no longer holds), and Push mirrors the modes. Bytes hashed with default modes give a different tree (scratch test T6, 2026-10-14). The bridge listing exposes no mode: its `permissions` field was `4` on a `100755` file.
+- **Working tree.** Every file under the project root is re-hashed. A blob equal to the saved tree keeps that mode; anything else takes `100644` (`src/make-project.js:137`). Live, both scratch and Hinge working trees equalled their saved/head trees. For an edited file that mode is a guess, so this SHA can differ from the saved one by mode alone. Only the check after a first or mode save corrects it; status, deploy and drift are later work.
 - **Hashing** matches `git hash-object` and `git write-tree`, including git's tree order where a folder sorts as `name/` (`src/git-tree.js:34`, tests `tests/make-git-tree.test.js`).
 
 ## Project-root inventory
