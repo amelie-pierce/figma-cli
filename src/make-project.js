@@ -26,7 +26,6 @@ export const isMakeManaged = path => path.split('/').some((_, index, parts) =>
 // Paths are repo-relative tree paths, so a top-level folder prefix is exact.
 export const REPO_ONLY = Object.freeze(['_vaults']);
 export const isRepoOnly = path => REPO_ONLY.some(top => path === top || String(path).startsWith(`${top}/`));
-export const MAKE_BOT = 'figma[bot]';
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const SHA = /^[a-f0-9]{40}$/;
 const BRANCH = /^[A-Za-z0-9._/-]+$/;
@@ -276,8 +275,7 @@ export async function readGithub(repo, { gh = ghRunner(), trunk = 'main', maxCom
   for (const commit of commits) {
     const pulls = await gh([`repos/${repo}/commits/${commit.sha}/pulls`]);
     const pr = (Array.isArray(pulls) ? pulls : []).find(pull => pull.merged_at && pull.base?.ref === trunk);
-    checked.push({ sha: commit.sha, author: commit.author?.login || null, fromMake: commit.author?.login === MAKE_BOT,
-      reviewed: !!pr, ...(pr ? { pr: pr.html_url } : {}) });
+    checked.push({ sha: commit.sha, author: commit.author?.login || null, reviewed: !!pr, ...(pr ? { pr: pr.html_url } : {}) });
   }
   return { repo, trunk, defaultBranch: info?.default_branch || null, login, permission, mayDeploy: permission === 'admin',
     main: { commit: head.sha, tree: head.commit.tree.sha, flat: mainFlat }, base, commits: checked, truncated, rewritten };
@@ -349,14 +347,23 @@ export function buildStatus({ fileKey, make, marker, repo, linked, github, githu
     const relation = relationOf({ make: makeCompared, main: mainCompared, base: baseCompared });
     const differing = make.makeFlat ? differingPaths(make.makeFlat, github.main.flat, joined) : null;
     const unreviewed = github.commits.filter(commit => !commit.reviewed);
-    const nonMake = github.commits.filter(commit => !commit.fromMake);
     // Push sends the working copy, unsaved edits included, to the default branch.
-    const workingMatchesMain = treeOf(make.workingFlat, lfs) === treeOf(github.main.flat, lfs);
+    // Only content decides whether that loses anything: who GitHub names as a
+    // commit's author, or whether main moved, proves nothing about what Make
+    // holds. A path is lost when Push changes it and Make's saved version does
+    // not hold main's side. Nothing is left out (repo-only notes, LFS) but a
+    // team marker only Make ever had. Push sends LFS files as raw bytes, so
+    // those compare with main directly.
+    const markerOnlyInMake = markerOutsideMain && !github.base?.flat.has(PROJECT_MARKER);
+    const added = new Set(markerOnlyInMake ? [PROJECT_MARKER] : []);
+    const notSaved = new Set(differingPaths(make.makeFlat, github.main.flat, added));
+    const lost = differingPaths(make.workingFlat, github.main.flat, added).filter(path => notSaved.has(path));
     let mirror;
-    if (workingMatchesMain) mirror = { state: 'safe', reason: 'Push would change nothing: the Make working copy equals main' };
+    if (treeOf(make.workingFlat) === treeOf(github.main.flat)) mirror = { state: 'safe', reason: 'Push would change nothing: the Make working copy equals main' };
     else if (github.truncated) mirror = { state: 'unknown', reason: 'too many commits on main to check' };
-    else if (nonMake.length) mirror = { state: 'unsafe', reason: `Push would overwrite ${nonMake.length} commit(s) on main not made by Make${github.base ? ` since ${github.base.tag}` : ''}` };
-    else mirror = { state: 'safe', reason: 'Push would replace only Make\'s own mirror commits' };
+    else if (make.treeSource !== 'saved-version') mirror = { state: 'unknown', reason: 'Make\'s saved version cannot be read' };
+    else if (lost.length) mirror = { state: 'unsafe', reason: `Push would overwrite ${lost.length} path(s) on main that Make's saved version does not hold` };
+    else mirror = { state: 'safe', reason: 'Push would replace only content Make\'s saved version also holds' };
     if (mirror.state === 'safe' && workingDiffers) mirror.reason += '; unsaved Make changes would be pushed';
 
     // Push targets the default branch; the mirror check assumes that is the trunk.
@@ -378,7 +385,7 @@ export function buildStatus({ fileKey, make, marker, repo, linked, github, githu
       ...(lfs.size ? { comparedWithoutLfs: { make: makeCompared, main: mainCompared, base: baseCompared } } : {}),
       ...(markerOutsideMain ? { markerOutsideMain: true } : {}),
       commitsChecked: github.commits.length, truncated: github.truncated,
-      unreviewed: unreviewed.map(({ sha, author, fromMake }) => ({ sha, author, fromMake })),
+      unreviewed: unreviewed.map(({ sha, author }) => ({ sha, author })),
       mirror,
     };
   }

@@ -1650,7 +1650,8 @@ export class MakeClient {
   // (null for a delete). Make's pending list is never the proof of a path's
   // content: before createVersion each one is checked against the working copy
   // read just now, so a path Make does not list (an unchanged-looking config
-  // file) still has to equal the plan byte for byte.
+  // file) still has to equal the plan byte for byte. An override maps the
+  // protected paths its reviewed plan recorded instead.
   async saveCheckedVersion(title, expectedPaths, options = {}) {
     saveRequest(title, expectedPaths);
     if (options.firstVersion && !/^[a-f0-9]{40}$/.test(options.since || '')) {

@@ -1,7 +1,7 @@
 ---
 title: Deploying GitHub main into Make (make deploy)
 description: The repo-admin deploy of main into a team-mode Make file; guards, plan, content comparison, write order, receipt and tag, recovery stages, and the live proof.
-date: 2026-12-16
+date: 2026-12-28
 ---
 
 Updated 2026-10-15: dependency changes (write order, waiting out Make's own install, lockfiles written through the client) and the CDP timeout for large files.
@@ -9,7 +9,7 @@ Updated 2026-10-15: `_vaults/` is repo-only and never deployed.
 Updated 2026-10-16: abort ordering, idle rechecks, cumulative receipt bookkeeping, exact saved-tree proof and scratch live validation.
 Updated 2026-10-16: guarded tree refresh after a new file creates folders or a delete empties them.
 Updated 2026-10-24: the committed deploy ignore list `.figma-cli/deploy-ignore`, read-only evidence on Make's root writes, and the LMA dry run.
-Updated 2026-12-04: in a normal deploy, Make-managed `.figma/make/` differences do not block readiness, resume, abort, the save or the drift check (`unsavedEdits`, `src/make-unsaved.js:17`; `src/make-client.js:1609`); the created version carries Make’s working copy, and deploy never writes, creates or deletes it. Other unsaved paths still refuse, and `--override-make` still refuses a `.figma/make/` difference as `pendingExcluded`.
+Updated 2026-12-04: in a normal deploy, Make-managed `.figma/make/` differences do not block readiness, resume, abort, the save or the drift check (`unsavedEdits`, `src/make-unsaved.js:17`; `src/make-client.js:1609`); the created version carries Make’s working copy, and deploy never writes, creates or deletes it. Other unsaved paths still refuse, and `--override-make` still refuses an unsaved `.figma/make/` difference as `pendingExcluded` (narrowed 2026-12-28, see [Override follow-ups](#override-follow-ups-2026-11-04)).
 Updated 2026-10-24: `.figma/make/` is always excluded, and the built-in exclusions match files below their folders.
 Updated 2026-10-24: deletes run after the other writes, and a create may re-enter a planned top-level folder an earlier delete emptied (the LMA apply stop).
 Updated 2026-10-29: current-main override is documented in the command reference; live save behavior remains unverified.
@@ -101,7 +101,8 @@ The saved-inventory fallback is implemented by `inventoryFromCommit`, `savedInve
 
 ## Override follow-ups (2026-11-04)
 
-- The project inventory never reads `PROJECT_EXCLUDES` paths (`inventoryProject`, `src/make-client.js:1136`), so a tracked `.npmrc` is absent from `workingFlat` while the saved and head trees hold it. `notInventoried` (`src/make-unread.js:12`) skips such a path in the override pending set and expected diff (`src/make-deploy.js:440`, `src/make-deploy.js:543`), the normal unsaved check and post-write planned-state check (`plannedState`, `src/make-deploy.js:822`), verify's `driftProblems`, and the client's deploy-save checks (`src/make-client.js:962`). The saved-versus-head blob check for protected paths still runs.
+- The project inventory never reads `PROJECT_EXCLUDES` paths (`inventoryProject`, `src/make-client.js:1136`), so a tracked `.npmrc` is absent from `workingFlat` while the saved and head trees hold it. `notInventoried` (`src/make-unread.js:12`) skips such a path in the override pending set and expected diff (`src/make-deploy.js:440`, `src/make-deploy.js:543`), the normal unsaved check and post-write planned-state check (`plannedState`, `src/make-deploy.js:822`), verify's `driftProblems`, and the client's deploy-save checks (`src/make-client.js:962`). For such a path the saved version is compared with the sandbox commit.
+- Updated 2026-12-28: protected paths meet two separate checks. *Admission*, in the plan: served copy against saved version (`buildPlan`, `src/make-deploy.js:525`), never against the sandbox commit, which a checkpoint keeps at its source commit, so a freshly linked file's saved marker once read as unsaved. *Pinning*, at the save: `expectedDiff` is a set of path names against the sandbox commit and cannot see new content in a protected path already in that set, so `finish` passes the reviewed hashes (`null` for absent) as `plannedContent` (`protectedHashes`, `src/make-deploy.js:1320`) and the client refuses a difference before `createVersion`. Offline tests only; no live override has used either.
 - Deploy saves (`listed` or override) compare the working copy with the base by content only (`requireFirstVersionPending(..., { contentOnly })`, `src/make-durable.js`), as the plan does; a pure executable-bit difference no longer refuses.
 - Override apply backs up each unplanned served path whose content differs from the saved inventory (`reloadable`, `src/make-deploy.js:920`) into `receipt.reloadBackups`; abort restores those a reload put back to the saved copy (`reverted`, `src/make-deploy.js:949`). A non-text one is not backed up and abort reports the remaining difference. A saved-only path a reload brings back is not deleted by abort (unchanged).
 - Tests: `tests/make-deploy.test.js:996`, `tests/make-deploy.test.js:1018`, `tests/make-deploy.test.js:1031`, `tests/make-durable.test.js:818`. FakeMake's `uninventoried` option mirrors the inventory skip.

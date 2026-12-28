@@ -425,11 +425,15 @@ GitHub. It reports:
   - `relation`: `in-sync`, `make-ahead`, `git-ahead`, `diverged`, or `no-base`
     when there is no tag, plus the differing paths;
   - `unreviewed`: commits on `main` since the base (all history without one, up
-    to 100) that did not come from a merged PR into `main`; `fromMake` marks
-    `figma[bot]` Push commits;
+    to 100) that did not come from a merged PR into `main`, with the login
+    GitHub shows for each (display only);
   - `permission` (`admin` … `none`); only `admin` may deploy;
   - `mirror`: whether Make's Push, which sends the working copy, would overwrite
-    commits not made by Make (`safe`, `unsafe` or `unknown`). A default branch
+    content on `main` that Make's saved version does not hold (`safe`, `unsafe`
+    or `unknown`). Only content decides, never a commit's author or whether
+    `main` has moved. Repo-only files such as `_vaults/` count, because a Push
+    deletes them; a team marker only Make ever had does not. An unreadable saved
+    version is `unknown` unless the working copy equals `main`. A default branch
     other than `main` is flagged.
   - Paths that root `.gitattributes` routes through LFS are compared outside the
     tree join: Make stores the pointer, Push sends the raw bytes.
@@ -884,7 +888,11 @@ It does not print file contents. `--delete-make-only` opts into deleting Make-on
 files eligible for deploy; the default keeps them. Both choices are part of the
 plan digest. `.figma/make/`, `node_modules/`, `.npmrc`, `.git` internals and
 deploy-ignore paths remain untouched. Planning refuses protected paths reported
-pending or whose saved-tree and sandbox-head Git blob IDs differ. Existing admin,
+pending or whose served copy differs from Make's saved version; an older sandbox
+commit does not matter, except for a tracked `.npmrc`, whose working copy is
+never read, so its saved and sandbox-head Git blob IDs must match. The final save
+checks every protected path against the reviewed plan again and refuses before
+creating a version if one was edited, deleted or added since. Existing admin,
 team, main, build, busy, marker, binary, LFS, unsupported-path,
 unfinished-receipt, stale-plan and tag
 guards remain in force.

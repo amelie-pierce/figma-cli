@@ -22,7 +22,7 @@ date: 2026-12-28
 - **Make never answers a listing of a missing folder**; the request times out. The root listing omits `.git`, so its absence cannot be proven: `projectStatus` lists `.git` once and any failed listing fails the status ("Make sandbox git is unavailable", exit 1). Sandbox git folders are listed only after their parent shows them.
 - The saved tree is read first; its paths count as tracked. Always excluded and never read: `.git` and `PROJECT_EXCLUDES` (`.npmrc`, `.figma/design-context/`; `src/make-project.js`). The runtime `.git/info/exclude` and each folder's `.gitignore` are applied as git does (`src/git-tree.js`), except that tracked paths are kept (a committed, ignored `dist/` is hashed). An untracked `node_modules/` is skipped. Symbolic links are refused.
 - Version and pending state are compared around the git-object read and at every inventory batch boundary.
-- LFS paths are left out of every comparison: working vs saved, Make vs main, and the mirror check. Submodule gitlinks (`160000`) hash as git does.
+- LFS paths are left out of the working-vs-saved and Make-vs-main comparisons, not of the mirror check (Updated 2026-12-28). Submodule gitlinks (`160000`) hash as git does.
 
 ## Mode
 
@@ -52,9 +52,9 @@ Make keeps three copies of the marker: the open tab's own store (client VFS), th
 
 `buildStatus` (`src/make-project.js:250`) derives:
 - the relation from the saved tree;
-- `mirror` from the **working** tree, because Push sends unsaved edits too;
+- `mirror` from content only (Updated 2026-12-28, `buildStatus`, `src/make-project.js:350`). Push sends the **working** tree, so a path is lost when the working copy and the saved version both differ from `main` there: any lost path is `unsafe`, an unreadable saved version is `unknown`. Never decide it from history: a commit's login, name and address are free text, and an unmoved `main` can still hold `_vaults/` notes or a deploy-ignore list that Make never held and a Push would delete. So no path is left out except a team marker neither `main` nor the last deploy had. A saved Make edit `main` lacks also reads `unsafe`: content alone cannot prove it is newer;
 - LFS paths (root `.gitattributes`), compared outside the tree join, since Make stores the pointer and Push the raw bytes (T7).
-- a team marker in Make that `main` lacks is left out of the relation and `differingPaths` (`markerOutsideMain`), as [deploy.md](deploy.md) does; the mirror check still counts it (Updated 2026-10-15).
+- a team marker in Make that `main` lacks is left out of the relation and `differingPaths` (`markerOutsideMain`), as [deploy.md](deploy.md) does; the mirror check counts it only when the last deploy's `main` had it (Updated 2026-12-28).
 
 ## Live proof (read-only, 2026-10-14)
 

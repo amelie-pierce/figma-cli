@@ -1636,6 +1636,43 @@ test('override save binds sandbox head and exact working-copy diff before create
   assert.equal(managed.calls.some(call => call[0] === 'action'), false);
 });
 
+// The set of differing paths is the same whatever a protected path now holds
+// when the sandbox commit is older, so its reviewed content is checked too.
+test('override save refuses protected content that changed after review before createVersion', async () => {
+  const config = '.figma/make/config.json';
+  const entry = digit => ({ mode: '100644', blob: digit.repeat(40) });
+  const headFlat = new Map([...sinceFlat, [config, entry('6')]]);
+  const edited = new Map([...sinceFlat, ['src/App.tsx', entry('5')]]);
+  const pin = { savedVersion: base, head, expectedDiff: [config, 'src/App.tsx'], allowedPaths: ['src/App.tsx'] };
+  // held: what the working copy holds at the save; reviewed: what the plan recorded.
+  const run = async (reviewed, held) => {
+    const workingFlat = held === null ? edited : new Map([...edited, [config, { mode: '100644', blob: gitBlobSha(Buffer.from(held)) }]]);
+    const pending = state(['src/App.tsx']);
+    const before = savedStatus({ persistence: pending, makeFlat: headFlat, workingFlat,
+      workingSha256: new Map(held === null ? [] : [[config, hash(held)]]) });
+    const { client, calls } = checkedClient({ before, drift: [pending, { ...state(), savedVersion: next }] });
+    client._sandboxGit = () => ({ head: async () => head, reaches: async () => true, commitTree: async () => 'recorded-tree', flatten: async () => headFlat });
+    client._settleTracker = async current => current;
+    const durable = client._durable;
+    client._durable = async action => (action.type === 'read' ? { exists: held !== null, content: held } : durable(action));
+    const queue = [before, { ...afterStatus(), makeFlat: workingFlat, workingFlat }];
+    client.projectStatus = async () => (queue.length > 1 ? queue.shift() : queue[0]);
+    const result = await client.saveCheckedVersion('Override', pin.allowedPaths, { listed: true, overrideMake: pin,
+      plannedContent: new Map([[config, reviewed === null ? null : hash(reviewed)]]) }).catch(cause => cause);
+    return { result, created: calls.filter(call => call[0] === 'action').length };
+  };
+  for (const [reviewed, held] of [['config2', 'config3'], ['config2', null], [null, 'config3']]) {
+    const { result, created } = await run(reviewed, held);
+    assert.match(result.message, /differs from the plan.*\.figma\/make\/config\.json.*version refused/, `${reviewed} -> ${held}`);
+    assert.equal(created, 0, `${reviewed} -> ${held}`);
+  }
+  for (const same of ['config2', null]) {
+    const { result, created } = await run(same, same);
+    assert.equal(result.verification, 'saved-version-clean-baseline; saved-content-matched', String(same));
+    assert.equal(created, 1);
+  }
+});
+
 // The working-copy inventory never reads .npmrc, and listing exposes no file
 // mode: neither a tracked .npmrc nor an executable bit is an override change.
 test('override save ignores an uninventoried .npmrc and a mode-only difference from the sandbox head', async () => {
