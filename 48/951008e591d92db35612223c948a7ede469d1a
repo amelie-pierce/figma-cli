@@ -1,0 +1,30 @@
+REFERENCE.md
+  s_3c08931e5c5ae0::t_0ffcee29548245 433-437
+src/make-client.js
+  s_3c08931e5c5ae0::t_4a2164fc6f956f 784
+  s_3c08931e5c5ae0::t_4cd8f42e5f4e50 1464-1465,1471,1474,1484,1490,1665,1667,1726
+_vaults/figma-cli/wiki/make/deploy.md
+  s_3c08931e5c5ae0::t_0ffcee29548245 105
+src/make-durable.js
+  s_3c08931e5c5ae0::t_0ffcee29548245 51-53
+  s_3c08931e5c5ae0::t_90451ef94e757f 46-47,49
+  s_3c08931e5c5ae0::t_4a2164fc6f956f 48,50,54-63,65-70,93,97,103
+tests/make-durable.test.js
+  s_3c08931e5c5ae0::t_3d697efea6a63b 1325,1645,1651-1652,1658,1660-1678,1684-1685,1706-1717,1719-1728
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "48951008e591d92db35612223c948a7ede469d1a",
+  "prompts": {},
+  "sessions": {
+    "s_3c08931e5c5ae0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bb88-95e1-75c1-a092-0d85100f5a5d",
+        "model": "gpt-6-sol"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    }
+  }
+}
