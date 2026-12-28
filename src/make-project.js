@@ -169,9 +169,9 @@ export function treeOf(flat, without = new Set()) {
   return gitTreeSha([...flat].filter(([path]) => !without.has(path)).map(([path, { mode, blob }]) => ({ path, mode, blob })));
 }
 
-// Working-copy modes: listing does not expose them. A file whose blob equals
-// the base tree keeps the base mode; Make commits written or edited files as
-// 100644 (scratch test T6), so every other file takes 100644.
+// Working-copy modes are estimated because listing does not expose them.
+// An unchanged blob keeps its base mode; other blobs take 100644 here, although
+// a saved edit to an existing file can retain its prior mode.
 export function workingFlat(inventory, baseFlat) {
   const flat = new Map();
   for (const [path, { blob }] of inventory) {

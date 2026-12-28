@@ -1312,8 +1312,8 @@ const plannedHashes = (plan, paths) => {
   return { verifiedContent: present, landedContent: present, plannedContent: content };
 };
 
-// Override save: every protected path must still hold what the reviewed plan
-// recorded (null: absent), read from Make just before createVersion. The
+// Override save: inventoried protected paths must still hold what the reviewed
+// plan recorded (null: absent), checked before createVersion. The
 // save's own check compares path names with the sandbox commit, so it cannot
 // see new content in a protected path that already differed from that commit.
 // A path the inventory never reads (a tracked .npmrc) has no hash and is not read.

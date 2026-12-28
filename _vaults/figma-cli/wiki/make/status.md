@@ -52,7 +52,7 @@ Make keeps three copies of the marker: the open tab's own store (client VFS), th
 
 `buildStatus` (`src/make-project.js:250`) derives:
 - the relation from the saved tree;
-- `mirror` from content, with incomplete commit review kept `unknown` when nothing is lost (Updated 2026-12-28, `buildStatus`, `src/make-project.js:350`). Push sends the **working** tree, so a path is lost when the working copy and the saved version both differ from `main` there: a path that would be lost is `unsafe` even when the commit list is truncated; with nothing lost, a truncated list is `unknown`. An unreadable saved version is `unknown`. A commit's login, name and address are free text, and an unmoved `main` can still hold `_vaults/` notes or a deploy-ignore list that Make never held and a Push would delete. So no path is left out except a team marker neither `main` nor the last deploy had. A saved Make edit `main` lacks also reads `unsafe`: content alone cannot prove it is newer;
+- `mirror` from content (`buildStatus`, `src/make-project.js:350`): `differingPaths` compares the working and saved flats separately with `main`, including repo-only paths. The only path omitted is a team marker absent from both `main` and the last deploy. See the [status contract](../../../../REFERENCE.md#make-project-status-and-soloteam-mode) for the verdicts;
 - LFS paths (root `.gitattributes`), compared outside the tree join, since Make stores the pointer and Push the raw bytes (T7).
 - a team marker in Make that `main` lacks is left out of the relation and `differingPaths` (`markerOutsideMain`), as [deploy.md](deploy.md) does; the mirror check counts it only when the last deploy's `main` had it (Updated 2026-12-28).
 

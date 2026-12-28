@@ -727,11 +727,12 @@ including its current `.figma/make/` config. Deploy never writes, creates or
 deletes that config, and `--abort` leaves it as Make holds it. An
 `--override-make` deploy still refuses a `.figma/make/` difference (see below).
 
-The normal plan compares `main`'s tree with Make's saved tree by content (Make commits
-files it writes as `100644`, so mode-only differences are listed, not written).
+The normal plan compares `main`'s tree with Make's saved tree by content;
+mode-only differences are listed, not written.
 `.npmrc`, `.figma/design-context/`, Make's own config `.figma/make/` and the
-repo-only project vault `_vaults/` are never deployed (`make status` leaves `_vaults/` out of its comparison too); `.figma-cli/project.json`
-is kept in Make when `main` has none, and refused when `main`'s names another file
+repo-only project vault `_vaults/` are never deployed (`make status` leaves
+`_vaults/` out of its relation comparison, but includes it in the mirror check);
+`.figma-cli/project.json` is kept in Make when `main` has none, and refused when `main`'s names another file
 or repo (`DEPLOY_MARKER`). Binary files and files over 2 MiB (`DEPLOY_BINARY`),
 LFS paths that differ (`DEPLOY_LFS`), and new or deleted files directly in the
 project root or in a new top-level folder, submodules and symbolic links
@@ -892,12 +893,14 @@ plan digest. `.figma/make/`, `node_modules/`, `.npmrc`, `.git` internals and
 deploy-ignore paths remain untouched. Planning refuses protected paths reported
 pending or whose served copy differs from Make's saved version; an older sandbox
 commit does not matter, except for a tracked `.npmrc`, whose working copy is
-never read, so its saved and sandbox-head Git blob IDs must match. The final save
-checks every protected path against the reviewed plan again and refuses before
-creating a version if one was edited, deleted or added since. Existing admin,
-team, main, build, busy, marker, binary, LFS, unsupported-path,
-unfinished-receipt, stale-plan and tag
-guards remain in force.
+never read, so its saved and sandbox-head Git blob IDs must match. At the final
+save, inventoried protected paths are checked against the reviewed plan; text
+paths are also checked against Make's client copy. A changed or unreadable text
+copy refuses before version creation. Non-text paths use the sandbox inventory
+hash, and tracked `.npmrc` has only the planning check. An edit during the save
+can still enter the version. Existing admin, team, main, build, busy, marker,
+binary, LFS, unsupported-path, unfinished-receipt, stale-plan and tag guards
+remain in force.
 
 Apply requires the first 12 characters of that plan's digest in
 `--confirm-override`. Replanning must produce the same digest. Before the first
