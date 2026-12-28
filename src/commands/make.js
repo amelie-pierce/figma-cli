@@ -5,6 +5,7 @@ import { program } from '../lib/cli-core.js';
 import { MakeTransport } from '../make-transport.js';
 import { MakeClient, timeoutHint } from '../make-client.js';
 import { sizeWarnings } from '../make-size.js';
+import { COMMENT_CODES, describeCommentEntry } from '../make-comment-entry.js';
 import { decodeMakeSource } from '../make-source.js';
 import { requireSessionOnly } from '../make-session.js';
 import { driftExitCode, digest } from '../make-drift.js';
@@ -46,7 +47,8 @@ function failure(error) {
     ...(error.uncertainWrites?.length ? { uncertainWrites: error.uncertainWrites } : {}),
     ...(error.readBack ? { readBack: error.readBack } : {}),
     ...(error.code === 'MAKE_SESSION_ONLY_REQUIRED' || error.code === 'MAKE_VENDOR_LOCKED' || MODE_CODES.includes(error.code) || LOCAL_CODES.includes(error.code) ||
-      DEPLOY_CODES.includes(error.code) ? { code: error.code } : {}),
+      DEPLOY_CODES.includes(error.code) || COMMENT_CODES.includes(error.code) ? { code: error.code } : {}),
+    ...(error.commentEntry ? { commentEntry: error.commentEntry } : {}),
     ...(error.paths ? { paths: error.paths } : {}),
     ...(error.marker ? { marker: error.marker } : {}),
     ...(error.dir ? { dir: error.dir } : {}),
@@ -245,6 +247,7 @@ target(make.command('status').description('Read-only project status: Make saved 
     // Only sizes are known here; warnings never change the exit code.
     const sized = sizeWarnings([...(make.workingBytes || [])].map(([path, bytes]) => ({ path, bytes })));
     if (sized.length) result.sizeWarnings = sized;
+    result.comments = await client.commentEntryStatus({ waitMs: 3000 });
     if (options.json) report(result);
     else {
       const m = result.make;
@@ -254,6 +257,7 @@ target(make.command('status').description('Read-only project status: Make saved 
       if (m.unsavedPaths.length) console.log(`Unsaved by content: ${m.unsavedPaths.slice(0, 20).join(', ')}${m.unsavedPaths.length > 20 ? ` and ${m.unsavedPaths.length - 20} more` : ''}`);
       if (result.marker) console.log(`Marker ${PROJECT_MARKER}: tab ${describeCopy(result.marker.tab)}; sandbox ${describeCopy(result.marker.sandbox)}; saved ${describeCopy(result.marker.saved)}; ${result.marker.agree === null ? 'agreement unknown' : result.marker.agree ? 'agree' : 'DIFFER'}`);
       console.log(`Mode: ${result.mode.mode}${result.mode.repo ? ` (${result.mode.repo})` : ''}${result.mode.reason ? `: ${result.mode.reason}` : ''}`);
+      console.log(describeCommentEntry(result.comments, client.fileKey));
       const g = result.github;
       if (g?.error) console.log(`GitHub ${g.repo}: ${g.error}`);
       else if (g) {
@@ -269,6 +273,27 @@ target(make.command('status').description('Read-only project status: Make saved 
     for (const warning of sized) console.error(`warning: ${warning}`);
     process.exitCode = statusExitCode(result);
   }, undefined, [], { readOnly: true, wallBudget: true }));
+
+// Make turns new comments off while its newest version has no entry in the Make
+// chat. Neither command changes code or makes a version, so both work in team mode.
+const comments = make.command('comments').description('Check or repair new comments on a Make file: its newest version needs an entry in the Make chat');
+target(comments.command('status').description('Read-only: does Make\'s newest version have its chat entry?'), 60000)
+  .addHelpText('after', '\nExit codes: 0 the entry is there; 2 it is missing, so new comments are off; 1 unknown.')
+  .action(options => withClient(options, async client => {
+    const entry = await client.commentEntryStatus();
+    report({ fileKey: client.fileKey, commentEntry: entry, summary: describeCommentEntry(entry, client.fileKey) });
+    process.exitCode = { present: 0, missing: 2 }[entry.state] ?? 1;
+  }, undefined, [], { readOnly: true }));
+target(comments.command('repair').description('Add the missing chat entry of the newest version through Make\'s own save function. Dry run by default'), 120000)
+  .option('--apply', 'Add the entry; without it nothing is written')
+  .option('--retry-unresolved', 'With --apply, after an earlier attempt got no clear answer: reload the Make tab, then add the entry only if it is still missing')
+  .addHelpText('after', '\nThe entry appears in the Make chat under the name of the person signed in to this Figma window, which the dry run' +
+    '\nshows. That may not be the person who saved the version. No code changes and no version is made.' +
+    '\nRun saves and repairs of one Make file from one computer at a time: the local lock cannot see other computers.')
+  .action(options => withClient(options, async client => {
+    if (options.retryUnresolved && !options.apply) throw new Error('--retry-unresolved requires --apply.');
+    report(await client.repairCommentEntry({ apply: options.apply === true, retryUnresolved: options.retryUnresolved === true }));
+  }));
 
 modeGated(target(make.command('write <path>').description('Write one git-mode Make file through Make client VFS; save-version is required to persist it'), 120000)
   .requiredOption('--from <source>', 'Existing UTF-8 file, or - for stdin')

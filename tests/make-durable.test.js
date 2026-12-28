@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { MakeClient } from '../src/make-client.js';
@@ -10,6 +12,9 @@ import { classifyPending, savedBaseline } from '../src/make-checkpoint.js';
 import { treeOf } from '../src/make-project.js';
 import { scratchBaselineProblem } from './live/make-tracker-lag.mjs';
 import { makeDurablePageAction, requireExactPending, requireFirstVersionPending, requireGitMode } from '../src/make-durable.js';
+
+// Saves keep a lock and a record in the home folder; never in a real one here.
+process.env.HOME = process.env.USERPROFILE = mkdtempSync(join(tmpdir(), 'make-durable-'));
 
 const hash = text => createHash('sha256').update(text).digest('hex');
 const base = 'a'.repeat(40);
@@ -488,7 +493,7 @@ test('page-side save refuses unrelated pending paths before createVersion', asyn
     assert.equal(saved, 0);
     const accepted = await makeDurablePageAction({ type: 'save', title: 'Saved',
       expectedPaths: ['src/ours.ts', 'src/other.ts'], expectedGitSha: base });
-    assert.deepEqual(accepted, { id: 'v', versionNumber: 2, gitSha: next });
+    assert.deepEqual(accepted, { threadId: 'thread', id: 'v', versionNumber: 2, gitSha: next });
     assert.equal(saved, 1);
   } finally { globalThis.document = prior; }
 });
@@ -523,7 +528,7 @@ function currentMakeProps(workload, wrapperCalls) {
 test('page-side save calls the current Make workload createVersion once with the thread and title', async () => {
   const calls = [], wrapperCalls = [];
   const result = await pageSave(currentMakeProps(new SyntheticWorkload(calls), wrapperCalls));
-  assert.deepEqual(result, { id: 'v', versionNumber: 2, gitSha: next });
+  assert.deepEqual(result, { threadId: 'thread', id: 'v', versionNumber: 2, gitSha: next });
   assert.deepEqual(calls, [{ threadId: 'thread', title: 'Saved' }]);
   assert.deepEqual(wrapperCalls, [], 'delegating wrappers are never called');
 });
@@ -532,7 +537,7 @@ test('page-side save still calls the earlier Make state.sandbox createVersion on
   const calls = [];
   const sandbox = new SyntheticWorkload(calls);
   assert.deepEqual(await pageSave([{ codeFileChanges: pending, state: { sandbox }, ...chat('thread') }]),
-    { id: 'v', versionNumber: 2, gitSha: next });
+    { threadId: 'thread', id: 'v', versionNumber: 2, gitSha: next });
   assert.deepEqual(calls, [{ threadId: 'thread', title: 'Saved' }]);
   const same = [];
   const shared = new SyntheticWorkload(same);
@@ -708,7 +713,7 @@ test('page-side save sees a provider that wraps codeFileChanges in value', async
   globalThis.document = { querySelectorAll: () => [{ '__reactFiber$test': { memoizedProps: props } }] };
   try {
     const result = await makeDurablePageAction({ type: 'save', title: 'Saved', expectedPaths: ['src/ours.ts'], expectedGitSha: base });
-    assert.deepEqual(result, { id: 'v', versionNumber: 2, gitSha: next });
+    assert.deepEqual(result, { threadId: 'thread', id: 'v', versionNumber: 2, gitSha: next });
     assert.equal(saved, 1);
   } finally { globalThis.document = prior; }
 });
@@ -1060,7 +1065,7 @@ test('page-side override save requires the pinned pointer and unchanged pending 
   const action = { type: 'save', title: 'Override', expectedPaths: [], expectedGitSha: base,
     overrideMake: { savedVersion: base, head } };
   try {
-    assert.deepEqual(await makeDurablePageAction(action), { id: 'v', versionNumber: 2, gitSha: next });
+    assert.deepEqual(await makeDurablePageAction(action), { threadId: 'thread', id: 'v', versionNumber: 2, gitSha: next });
     changes.changedFiles = [{ path: 'src/other.ts' }];
     assert.match((await makeDurablePageAction(action)).refused, /pending file set/);
     changes.changedFiles = [];
@@ -1162,7 +1167,7 @@ test('page-side first-version save requires Make to report no baseline', async (
   globalThis.document = { querySelectorAll: () => [{ '__reactFiber$test': { memoizedProps: props } }] };
   const action = { type: 'save', firstVersion: true, title: 'First', expectedPaths: [], expectedGitSha: null };
   try {
-    assert.deepEqual(await makeDurablePageAction(action), { id: 'v', versionNumber: 1, gitSha: next });
+    assert.deepEqual(await makeDurablePageAction(action), { threadId: 'thread', id: 'v', versionNumber: 1, gitSha: next });
     Object.assign(changes, { hasBaseline: true, baselineMakeVersionGitSha: next });
     assert.match((await makeDurablePageAction(action)).refused, /pending file set/);
     assert.match((await makeDurablePageAction({ ...action, firstVersion: false })).refused, /pending file set/);

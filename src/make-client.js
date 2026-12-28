@@ -20,6 +20,7 @@ import { SandboxGit } from './sandbox-git.js';
 import { classifyPending, contentPending, savedBaseline, savedCheckpointAdds, savedHead } from './make-checkpoint.js';
 import { READ_CONCURRENCY, mapLimit } from './lib/map-limit.js';
 import { MAX_BATCH_BYTES, MAX_BATCH_FILES, batchBarred } from './make-batch.js';
+import { commentEntryStatus, repairCommentEntry, saveWithEntry } from './make-comment-entry.js';
 
 const sha256 = (value) => createHash('sha256').update(value, 'utf8').digest('hex');
 // Make serves the live session preview from *.makeproxy-<x>.figma.site and the
@@ -340,13 +341,18 @@ async function writePrivateFile(path, content) {
 
 /** Source editing through the observed Make Code UI, isolated from Design. */
 export class MakeClient {
-  constructor({ transport = new MakeTransport(), timeoutMs = 15000, maxEntries = 10000 } = {}) {
+  constructor({ transport = new MakeTransport(), timeoutMs = 15000, maxEntries = 10000, home = homedir(),
+    warn = message => console.error(`warning: ${message}`) } = {}) {
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 120000) {
       throw new Error('Make timeoutMs must be between 1 and 120000.');
     }
     this.transport = transport;
     this.timeoutMs = timeoutMs;
     this.maxEntries = maxEntries;
+    // Where the save lock and the comment entry record live, and who hears that a
+    // good save left new comments off.
+    this.home = home;
+    this.warn = warn;
     this.fileKey = null;
     this._running = false;
     this._closedSocketRetry = false;
@@ -1507,9 +1513,28 @@ export class MakeClient {
     return blobs;
   }
 
+  // Every saver ends in saveVersion or saveCheckedVersion. Both add the chat
+  // entry Make needs for comments after their own checks (make-comment-entry.js).
   saveVersion(title, expectedPaths) {
     saveRequest(title, expectedPaths);
-    return this._saveVersion(title, expectedPaths);
+    return saveWithEntry(this, () => this._saveVersion(title, expectedPaths));
+  }
+
+  commentEntryStatus(options) { return commentEntryStatus(this, options); }
+
+  repairCommentEntry(options) { return repairCommentEntry(this, options); }
+
+  // The full file maps of saved commits, read from the sandbox git objects.
+  _flatTrees(commits) {
+    return this._operation(async deadline => {
+      const bridge = await this._fileBridge(deadline);
+      try {
+        const reader = this._sandboxGit(bridge);
+        const flats = [];
+        for (const commit of commits) flats.push(await reader.flatten(await reader.commitTree(commit)));
+        return flats;
+      } finally { await bridge.dispose(); }
+    });
   }
 
   async _saveVersion(title, expectedPaths) {
@@ -1549,7 +1574,7 @@ export class MakeClient {
       if (version?.refused) throw new Error(version.refused);
       if (typeof version?.id !== 'string' || !version.id || !Number.isSafeInteger(version.versionNumber) ||
           !/^[a-f0-9]{40}$/.test(version.gitSha || '')) throw new Error('Make version response is incomplete; inspect versions before retrying.');
-      saved = { fileKey: this.fileKey, title, versionId: version.id, versionNumber: version.versionNumber,
+      saved = { fileKey: this.fileKey, title, threadId: version.threadId, versionId: version.id, versionNumber: version.versionNumber,
         gitSha: version.gitSha, previousGitSha: before.savedVersion, changedFiles,
         ...(unlistedFiles.length ? { unlistedFiles } : {}) };
       try {
@@ -1620,11 +1645,15 @@ export class MakeClient {
   // content: before createVersion each one is checked against the working copy
   // read just now, so a path Make does not list (an unchanged-looking config
   // file) still has to equal the plan byte for byte.
-  async saveCheckedVersion(title, expectedPaths, { firstVersion = false, since, listed = false, overrideMake, makeManaged = false, verifiedContent, landedContent, plannedContent } = {}) {
+  async saveCheckedVersion(title, expectedPaths, options = {}) {
     saveRequest(title, expectedPaths);
-    if (firstVersion && !/^[a-f0-9]{40}$/.test(since || '')) {
+    if (options.firstVersion && !/^[a-f0-9]{40}$/.test(options.since || '')) {
       throw new Error('--first-version requires --since <commit>: the sandbox head make status reported before the writes.');
     }
+    return saveWithEntry(this, () => this._saveCheckedVersion(title, expectedPaths, options));
+  }
+
+  async _saveCheckedVersion(title, expectedPaths, { firstVersion = false, since, listed = false, overrideMake, makeManaged = false, verifiedContent, landedContent, plannedContent }) {
     let before = await this.projectStatus();
     if (listed) before = await this.settleCheckedStatus(before, { overrideMake, plannedPaths: expectedPaths, verifiedContent, landedContent });
     if (plannedContent) await this._requirePlannedContent(before, plannedContent);
@@ -1693,7 +1722,7 @@ export class MakeClient {
       if (created?.refused) throw new Error(created.refused);
       if (typeof created?.id !== 'string' || !created.id || !Number.isSafeInteger(created.versionNumber) ||
           !/^[a-f0-9]{40}$/.test(created.gitSha || '')) throw uncertainSave('Make version response is incomplete; inspect versions before retrying.');
-      return { fileKey: this.fileKey, title, ...(firstVersion ? { firstVersion: true } : {}), versionId: created.id,
+      return { fileKey: this.fileKey, title, threadId: created.threadId, ...(firstVersion ? { firstVersion: true } : {}), versionId: created.id,
         versionNumber: created.versionNumber, gitSha: created.gitSha, previousGitSha: firstVersion ? null : state.savedVersion,
         ...(firstVersion ? { since } : {}), sandboxHead: before.head, changedFiles, workingTree: before.workingTree };
     });
@@ -1732,7 +1761,7 @@ export class MakeClient {
         : after.makeTree !== before.workingTree || after.workingTree !== after.makeTree;
       if (differs) throw new Error(`saved tree ${after.makeTree} differs from the checked working tree ${before.workingTree}`);
       const modeOnly = listed ? [...after.makeFlat].filter(([path, entry]) => before.workingFlat.get(path)?.mode !== entry.mode).map(([path]) => path).sort() : [];
-      return { ...saved, tree: after.makeTree, ...(modeOnly.length ? { modeOnly } : {}),
+      return { ...saved, compared: changedFiles, tree: after.makeTree, ...(modeOnly.length ? { modeOnly } : {}),
         verification: `${firstVersion ? 'first-version' : 'saved-version'}-clean-baseline; saved-${deploySave ? 'content' : 'tree'}-matched` };
     } catch (cause) {
       const error = new Error(`Make version ${saved.versionNumber} (${saved.gitSha}) was created but its baseline or tree was not verified: ${cause.message}. Do not retry the save.`);

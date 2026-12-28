@@ -305,6 +305,8 @@ The original four write commands are session-only. For git-mode files, use
 `make write` and `make save-version` when a saved version is required. A git-mode
 file that has never been saved needs `--first-version` on both, plus
 `--since <head from make status>` on `save-version`, to create its first version.
+Every save also adds the Make chat entry that Make needs to keep new comments on;
+`make comments status` and `make comments repair` check and repair older saves.
 Markdown files, which Make shows as a preview without an editor, are verified
 through the client VFS, sandbox and file tree. Root `AGENTS.md` and `CLAUDE.md`
 are saved and read back even though Make leaves them out of its pending list.

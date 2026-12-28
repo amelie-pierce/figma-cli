@@ -127,6 +127,6 @@ test('version creation retains the exact baseline and pending-set guard with cur
   assert.match((await action({ ...save, expectedPaths: ['src/other.ts'] })).refused, /pending file set/);
   assert.match((await action({ ...save, expectedGitSha: 'c'.repeat(40) })).refused, /pending file set/);
   assert.deepEqual(calls, []);
-  assert.deepEqual(await action(save), { id: 'version', versionNumber: 2, gitSha: 'b'.repeat(40) });
+  assert.deepEqual(await action(save), { threadId: 'thread', id: 'version', versionNumber: 2, gitSha: 'b'.repeat(40) });
   assert.deepEqual(calls, [['save', { threadId: 'thread', title: 'Saved' }]]);
 });

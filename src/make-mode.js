@@ -215,6 +215,6 @@ export async function runModeChange(client, { action, repo, firstVersion = false
   const unlinked = action === 'solo' ? forgetLinkedRepo(fileKey, { home }) : false;
   const receiptPath = writeModeReceipt({ ...receipt, verification }, { home });
   return { ...summary, versionId: version.versionId, versionNumber: version.versionNumber, gitSha: version.gitSha,
-    previousGitSha: version.previousGitSha, tree: version.tree, verification, receiptPath,
+    previousGitSha: version.previousGitSha, tree: version.tree, commentEntry: version.commentEntry, verification, receiptPath,
     ...(action === 'solo' ? { localLinkRemoved: unlinked } : {}) };
 }

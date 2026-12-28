@@ -120,6 +120,9 @@ figma-cli make delete src/Old.ts --file <make-file-key> --expected-sha256 <hash-
 figma-cli make save-version --file <make-file-key> --title "Reviewed edit" --expected-path src/App.tsx --expected-path src/New.ts --receipt-out receipt.json
 figma-cli make write src/New.ts --file <make-file-key> --from - --first-version
 figma-cli make save-version --file <make-file-key> --first-version --since <head-from-status> --title "First version" --expected-path src/New.ts --receipt-out receipt.json
+figma-cli make comments status --file <make-file-key>
+figma-cli make comments repair --file <make-file-key>            # dry run
+figma-cli make comments repair --file <make-file-key> --apply
 figma-cli make preview --file <make-file-key>
 ```
 
@@ -239,6 +242,44 @@ without being listed: their client VFS and sandbox bytes must agree before the
 save and read back unchanged after it, and the result lists them under
 `unlistedFiles` with SHA-256. Any other expected path must be pending, and an
 unexpected pending path is refused unless it is stale.
+
+**Comments after a save.** Make offers new comments only while its newest
+version also has an entry in the Make chat. Make's own save writes both;
+`createVersion` writes only the version, so every figma-cli save used to leave
+new comments off until the next Make chat turn or save. Every command that saves
+(`save-version`, `deploy`, `mode`, `sync`, `atomicaui release` and solo
+`atomicaui add`/`upgrade`) now adds that entry right after its own save checks
+(`src/make-comment-entry.js`). It calls Make's own manual-save function with the
+version that already exists, never a request built by hand, and lists the files
+that differ between the two saved versions with Make's own line counts. The entry
+shows the name of the person signed in to that Figma window.
+
+The result, receipt and `make status` carry `commentEntry`, apart from the save:
+
+| `commentEntry.state` | Meaning | Next step |
+|---|---|---|
+| `present` | The chat has the entry for this exact version (ID, number and git SHA) | None |
+| `missing` | It has none, so new comments are off. The save is good and the exit code stays 0 | `make comments repair` |
+| `unknown` | Make could not be read, or was asked to add the entry and did not confirm it | `make comments status` |
+
+`make comments status` only reads (exit 0 present, 2 missing, 1 unknown).
+`make comments repair` is a dry run that shows the version, the changed files and
+the Figma name the entry will carry, which may not be the person who saved;
+`--apply` adds the entry. It covers only the newest version, changes no code,
+makes no version, and works in solo and team mode. `deploy --verify` and
+`--resume` read the entry state but never add an entry for an earlier save.
+
+- **An attempt is recorded before Make is called** (`~/.figma-cli/comment-entries/`)
+  and never repeated by itself. After an unclear answer repair stops with
+  `MAKE_COMMENTS_UNRESOLVED`; `--apply --retry-unresolved` reloads the Make tab
+  first and adds the entry only if it is still missing.
+- **An unsupported Make build adds nothing.** Make's function has no public name;
+  when not exactly one function has the expected wiring and arguments, the save
+  stands and the state is `missing` with the reason.
+- **One writer at a time.** Saves and repairs of one file exclude each other on one
+  computer (`MAKE_SAVE_LOCKED`). The lock cannot see other computers, so agree on
+  one person who saves or repairs a file.
+- **Older figma-cli versions still turn comments off** with each save.
 
 **Stale pending paths.** Make can keep listing a path after identical content
 was saved. Each listed path is proven on its own from a stable saved-version

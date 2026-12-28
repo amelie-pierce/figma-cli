@@ -1,0 +1,405 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { program } from '../src/lib/cli-core.js';
+import '../src/commands/make.js';
+import { MakeClient } from '../src/make-client.js';
+import { acquireDeployLock } from '../src/make-deploy-lock.js';
+import { commentEntryPageAction, describeCommentEntry, entryFiles, judgeEntry, readAttempt, saveLockKey, writeAttempt } from '../src/make-comment-entry.js';
+
+const sha = letter => letter.repeat(40);
+const KEY = 'ScratchKey', THREAD = 'thread-1', ME = 'user-1';
+const version = (n, { gitSha = sha('abcdef0123456789'[n]), thread = THREAD, title = `Version ${n}`, id = `id-${n}` } = {}) =>
+  ({ id, versionNumber: n, gitSha, chatThreadId: thread, title, createdAt: new Date(1000 * n), favorited: false });
+
+// Make's manual save as the page exposes it: one async function of one options
+// object. It asks createVersion for the version, then commits a chat message.
+function nativeSave(page) {
+  return async function save({ user, changedFiles, chatMessagesNode, chatController, featureType, fileKey, vfs, isGitSourceOfTruth, createVersion }) {
+    page.nativeCalls++;
+    if (page.beforeCallback) throw new Error('manual edit: migration in progress');
+    if (!page.chat.getMessages().length) return;
+    let created;
+    try { created = await createVersion({ threadId: page.callbackThread ?? chatController.chatSdkState.threadId, title: 'native' }); }
+    catch { throw new Error('manual edit: createVersion threw'); }
+    if (page.twice) await createVersion({ threadId: chatController.chatSdkState.threadId });
+    if (!created?.id || !created.versionNumber) throw new Error('manual edit: created version missing id/versionNumber');
+    const commit = { commitContext: "manual_edit", user, changedFiles, chatMessagesNode, featureType, fileKey, vfs, isGitSourceOfTruth };
+    if (page.lostBefore) throw new Error('manual edit: db commit failed');
+    const land = () => page.append(created, commit);
+    if (page.delay) setTimeout(land, page.delay); else land();
+    if (page.lostAfter) throw new Error('response lost');
+  };
+}
+
+// A synthetic Make page: React fibers with the chat, the version list (a hook
+// value) and the bundler's module loader.
+function makePage({ versions = [version(1), version(2)], entries = [1], pending = [], busy = false, changes, wiring, candidates = 1, native, ...rest } = {}) {
+  const page = { nativeCalls: 0, creates: [], versions: [...versions], messages: [], turns: [], busy, pending, ...rest };
+  page.append = (made, commit) => {
+    const id = `m${page.messages.length}`;
+    page.messages.push({ id, userId: commit?.user?.id });
+    page.turns.push({ type: 'system', id, changedFiles: commit?.changedFiles, makeVersion: { id: made.id, versionNumber: made.versionNumber, gitSha: made.gitSha } });
+  };
+  for (const n of entries) {
+    const made = versions.find(item => item.versionNumber === n);
+    page.messages.push({ id: `a${n}`, userId: null });
+    page.turns.push({ type: 'assistant', id: `a${n}`, messagesMetadata: { makeVersion: { id: made.id, versionNumber: n, gitSha: made.gitSha } } });
+  }
+  page.pagination = { hasMore: false, isLoading: false, loadNextPage() {}, ...rest.pagination };
+  page.chat = { chatSdkState: { threadId: THREAD }, chatMessagesNode: { guid: '1:1' }, getMessages: () => page.messages, get pagination() { return page.pagination; } };
+  page.workload = { createVersion: async args => {
+    page.creates.push(args);
+    if (page.createFails) throw new Error('create lost');
+    const made = version(page.versions.length + 1);
+    page.versions.push(made);
+    return { id: made.id, versionNumber: made.versionNumber, gitSha: made.gitSha };
+  }, getChangesSinceMakeVersion: async args => { page.changesFrom = args.baseGitSha; return changes === undefined ? { changedFiles: [{ path: 'src/a.ts', addedLines: 3, removedLines: 1 }] } : changes; } };
+  const fn = native ?? nativeSave(page);
+  const wired = wiring ?? 'buildManualEditSystemMessage: commitAndAppendMessages: getCurrentFileName:';
+  page.modules = { 1: () => 'unrelated' };
+  for (let n = 0; n < candidates; n++) page.modules[`9${n}`] = new Function(`/* ${wired} */`);
+  page.exports = Object.fromEntries(Array.from({ length: candidates }, (_, n) => [`9${n}`, n ? { x: nativeSave(page) } : { x: fn, y: fn, z: () => 'manual edit: created version missing' }]));
+  const require = Object.assign(id => page.exports[id], { m: page.modules });
+  page.loader = Object.assign([], { push: ([, , runtime]) => runtime(require) });
+  page.fibers = () => {
+    const baseline = page.baseline ?? page.versions.at(-1)?.gitSha;
+    const list = page.lists ?? [{ loading: { isLoaded: true }, favoritedVersions: [], recentVersions: [...page.versions].reverse() }];
+    const props = [{ codeFileChanges: { isGitSourceOfTruth: true, hasBaseline: true, baselineMakeVersionGitSha: baseline, changedFiles: page.pending.map(path => ({ path })), isLoading: false, error: null } },
+      { chatController: page.chat, featureType: 'figmake', messagesForVersionHistory: page.turns, generationInProgress: page.busy }, { workload: page.workload }];
+    const fibers = props.map(memoizedProps => ({ memoizedProps, child: null, sibling: null, memoizedState: null }));
+    let hook = null;
+    for (const value of list) hook = { memoizedState: [value, []], next: hook };
+    fibers[2].memoizedState = hook;
+    fibers.forEach((fiber, i) => { fiber.child = fibers[i + 1] ?? null; });
+    return fibers[0];
+  };
+  return page;
+}
+
+async function onPage(page, run) {
+  const prior = { document: globalThis.document, window: globalThis.window };
+  globalThis.document = { querySelectorAll: () => [{ '__reactFiber$test': page.fibers() }] };
+  globalThis.window = { INITIAL_OPTIONS: { user_data: { id: ME, name: 'Test Person', oauth_tokens: ['secret'] } }, rspackChunk_figma_web_bundler: page.loader };
+  try { return await run(); } finally { Object.assign(globalThis, prior); if (!prior.document) delete globalThis.document; if (!prior.window) delete globalThis.window; }
+}
+
+// A real MakeClient whose page calls run against the synthetic page.
+function clientOn(page, t, { flats = {} } = {}) {
+  const home = mkdtempSync(join(tmpdir(), 'comment-entry-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const warnings = [];
+  const client = new MakeClient({ transport: { close() {} }, timeoutMs: 5000, home, warn: line => warnings.push(line) });
+  client.fileKey = KEY;
+  client._operation = async run => run(Date.now() + 5000);
+  client._ensureCode = async () => ({ busy: false, offline: false, readOnly: false });
+  client._evaluate = async expression => {
+    if (page.dropReply?.(expression)) { await onPage(page, () => (0, eval)(expression)); throw new Error('Make operation timed out.'); }
+    return onPage(page, () => (0, eval)(expression));
+  };
+  client._driftState = async () => ({ state: { mode: 'git', hasBaseline: true, isLoading: false, error: false,
+    savedVersion: page.versions.at(-1).gitSha, pendingPaths: [...page.pending], pendingCount: page.pending.length } });
+  client._settleTracker = async initial => { page.settled = true; return initial; };
+  const durable = client._durable.bind(client);
+  client._durable = async (action, deadline) => { const made = await durable(action, deadline); if (action.type === 'save') page.pending = []; return made; };
+  const old = new Map([['src/a.ts', { blob: 'o'.repeat(40), mode: '100644' }], ['src/same.ts', { blob: 's'.repeat(40), mode: '100644' }]]);
+  const now = new Map([['src/a.ts', { blob: 'n'.repeat(40), mode: '100644' }], ['src/same.ts', { blob: 's'.repeat(40), mode: '100644' }]]);
+  client._flatTrees = async commits => commits.map((commit, i) => flats[commit] ?? (i ? now : old));
+  return { client, home, warnings };
+}
+
+test('a saved version also gets its chat entry, so Make keeps new comments on', async t => {
+  const page = makePage({ pending: ['src/a.ts'] });
+  const { client, warnings } = clientOn(page, t);
+  const saved = await client.saveVersion('Reviewed edit', ['src/a.ts']);
+  assert.equal(page.creates.length, 1, 'one version');
+  const entry = page.turns.at(-1);
+  assert.equal(entry.makeVersion?.id, saved.versionId, `version ${saved.versionNumber} has no chat entry, so Make turns comments off`);
+  assert.deepEqual(entry.makeVersion, { id: 'id-3', versionNumber: 3, gitSha: version(3).gitSha });
+  assert.equal(page.nativeCalls, 1);
+  assert.equal(page.messages.at(-1).userId, ME, 'the entry belongs to the signed-in Figma user');
+  assert.deepEqual(entry.changedFiles, [{ path: 'src/a.ts', addedLines: 3, removedLines: 1 }]);
+  assert.equal(page.changesFrom, version(2).gitSha, 'line counts compare with the version before the save');
+  assert.equal(saved.commentEntry.state, 'present');
+  assert.deepEqual(warnings, []);
+});
+
+test('a checked save (deploy, mode switch, first version) gets its entry too, with the files that really changed', async t => {
+  const flat = files => new Map(Object.entries(files).map(([path, blob]) => [path, { mode: '100644', blob }]));
+  const before = flat({ 'src/a.ts': sha('1') }), after = flat({ 'src/a.ts': sha('2') });
+  const page = makePage({ pending: ['src/a.ts'] });
+  const { client } = clientOn(page, t);
+  client._flatTrees = async () => [before, new Map([...after, ['pnpm-lock.yaml', { mode: '100644', blob: sha('3') }]])];
+  client._sandboxGit = () => ({ head: async () => sha('c'), reaches: async () => true });
+  client._fileBridge = async () => ({ dispose: async () => {} });
+  let statuses = 0;
+  client.projectStatus = async () => {
+    const persistence = (await client._driftState()).state;
+    return statuses++ ? { persistence, head: persistence.savedVersion, treeSource: 'saved-version', makeFlat: after, workingFlat: after, makeTree: sha('e'), workingTree: sha('e') }
+      : { persistence, head: persistence.savedVersion, treeSource: 'saved-version', makeFlat: before, workingFlat: after, makeTree: sha('d'), workingTree: sha('e') };
+  };
+  const saved = await client.saveCheckedVersion('deploy', ['src/a.ts'], { listed: true });
+  assert.equal(saved.commentEntry.state, 'present');
+  assert.equal(saved.compared, undefined);
+  assert.equal(saved.threadId, undefined);
+  assert.deepEqual(page.turns.at(-1).changedFiles, [{ path: 'pnpm-lock.yaml' }, { path: 'src/a.ts', addedLines: 3, removedLines: 1 }],
+    'the saved trees decide, so a file Make rewrote itself is named too');
+  assert.equal(page.creates.length, 1);
+
+  // An override can replace a version whose git objects are gone.
+  const gone = makePage({ pending: ['src/a.ts'] });
+  const second = clientOn(gone, t).client;
+  Object.assign(second, { _sandboxGit: client._sandboxGit, _fileBridge: client._fileBridge, _flatTrees: async () => { throw new Error('no such object'); } });
+  let reads = 0;
+  second.projectStatus = async () => {
+    const persistence = (await second._driftState()).state;
+    return { persistence, head: persistence.savedVersion, treeSource: 'saved-version', makeFlat: reads++ ? after : before, workingFlat: after, makeTree: sha('e'), workingTree: sha('e') };
+  };
+  assert.equal((await second.saveCheckedVersion('deploy', ['src/a.ts'], { listed: true })).commentEntry.state, 'present');
+  assert.deepEqual(gone.turns.at(-1).changedFiles.map(file => file.path), ['src/a.ts']);
+});
+
+// Each of these leaves a good save and says what is wrong with the entry.
+const afterSave = [
+  ['no function matches', { candidates: 0 }, 'missing', /unsupported Make build: 0 functions/],
+  ['two functions match', { candidates: 2 }, 'missing', /unsupported Make build: 2 functions/],
+  ['the module wiring changed', { wiring: 'commitAndAppendMessages: getCurrentFileName:' }, 'missing', /unsupported Make build: 0/],
+  ['the function takes other arguments', { native: async (user, files) => 'manual edit: created version missing' + user + files }, 'missing', /unsupported Make build: 0/],
+  ['Make throws before asking for the version', { beforeCallback: true }, 'missing', /migration in progress/],
+  ['Make asks for a version of another chat', { callbackThread: 'other' }, 'missing', /createVersion threw/],
+  ['an AI turn runs', { busy: true }, 'missing', /AI turn is running/],
+  ['Make fails after it has the version', { lostBefore: true }, 'unknown', /db commit failed/],
+];
+for (const [name, options, expected, reason] of afterSave) {
+  test(`the save stays good when ${name}`, async t => {
+    const page = makePage({ pending: ['src/a.ts'], ...options });
+    const { client, home, warnings } = clientOn(page, t);
+    client.timeoutMs = 1200;
+    const turns = page.turns.length;
+    const saved = await client.saveVersion('Edit', ['src/a.ts']);
+    assert.equal(saved.versionNumber, 3);
+    assert.equal(saved.commentEntry.state, expected);
+    assert.match(saved.commentEntry.reason, reason);
+    assert.equal(page.creates.length, 1, 'never a second version');
+    assert.equal(page.turns.length, turns);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], expected === 'missing' ? /^Saved version 3\. Comments: OFF.*make comments repair --file ScratchKey$/ : /^Saved version 3\. Comments: unknown/);
+    if (expected === 'unknown') assert.equal(readAttempt(KEY, home).state, 'unresolved');
+  });
+}
+
+test('a late entry and a lost answer are confirmed by reading back, with one call', async t => {
+  for (const options of [{ delay: 700 }, { lostAfter: true }, { twice: true }, { dropReply: expression => expression.includes('"type":"append"') }]) {
+    const page = makePage({ pending: ['src/a.ts'], ...options });
+    const { client, home } = clientOn(page, t);
+    const saved = await client.saveVersion('Edit', ['src/a.ts']);
+    assert.equal(saved.commentEntry.state, 'present');
+    assert.equal(page.nativeCalls, 1);
+    assert.equal(readAttempt(KEY, home).state, 'present');
+  }
+});
+
+test('a failed or uncertain save never adds an entry', async t => {
+  const page = makePage({ pending: ['src/a.ts'], createFails: true });
+  const { client, home } = clientOn(page, t);
+  await assert.rejects(client.saveVersion('Edit', ['src/a.ts']), /create lost|uncertain/);
+  assert.equal(page.creates.length, 1);
+  assert.equal(page.nativeCalls, 0);
+  assert.equal(readAttempt(KEY, home), null);
+
+  const unverified = makePage({ pending: ['src/a.ts'] });
+  const second = clientOn(unverified, t);
+  const durable = second.client._durable;
+  second.client._durable = async (...args) => { const made = await durable(...args); unverified.pending = ['src/other.ts']; return made; };
+  const failed = await second.client.saveVersion('Edit', ['src/a.ts']).catch(cause => cause);
+  assert.equal(failed.version.versionNumber, 3);
+  assert.deepEqual({ state: failed.version.commentEntry.state, calls: unverified.nativeCalls, thread: failed.version.threadId }, { state: 'unknown', calls: 0, thread: undefined });
+});
+
+test('saves and repairs of one file exclude each other, and an expired lock is taken over', async t => {
+  const page = makePage({ pending: ['src/a.ts'] });
+  const { client, home } = clientOn(page, t);
+  const { releaseDeployLock } = await import('../src/make-deploy-lock.js');
+  const held = acquireDeployLock(saveLockKey(KEY), { home });
+  await assert.rejects(client.saveVersion('Edit', ['src/a.ts']), error => error.code === 'MAKE_SAVE_LOCKED' && /nothing was saved/.test(error.message));
+  await assert.rejects(client.repairCommentEntry({ apply: true }), { code: 'MAKE_SAVE_LOCKED' });
+  assert.equal(page.creates.length + page.nativeCalls, 0);
+  releaseDeployLock(held);
+  // A deploy holds its own lease while it saves: a save inside it still works, a repair does not.
+  const deploy = acquireDeployLock(KEY, { home });
+  await assert.rejects(client.repairCommentEntry({ apply: true }), /make deploy is running/);
+  assert.equal((await client.saveVersion('Edit', ['src/a.ts'])).commentEntry.state, 'present');
+  releaseDeployLock(deploy);
+  acquireDeployLock(saveLockKey(KEY), { home, leaseMs: 100 });
+  await new Promise(resolve => setTimeout(resolve, 150));
+  assert.equal((await client.repairCommentEntry({ apply: true })).applied, false);
+});
+
+const repairable = (page, t, options) => {
+  const made = clientOn(page, t, options);
+  const flat = new Map([['src/a.ts', { blob: sha('1'), mode: '100644' }]]);
+  made.client.projectStatus = async () => ({ makeFlat: flat, workingFlat: page.edited ? new Map([['src/a.ts', { blob: sha('9'), mode: '100644' }]]) : flat });
+  made.client.reloadPage = async () => { page.reloads = (page.reloads ?? 0) + 1; page.onReload?.(); };
+  return made;
+};
+
+test('repair shows who will be named, then adds one entry for the newest version and nothing else', async t => {
+  const page = makePage();
+  const { client, home } = repairable(page, t);
+  const dry = await client.repairCommentEntry();
+  assert.equal(dry.applied, false);
+  assert.equal(dry.signedInAs, 'Test Person');
+  assert.match(dry.summary, /Dry run.*version 2 \(1 changed file\(s\)\).*Test Person, who may not be the one who saved it/);
+  assert.deepEqual(dry.changedFiles, [{ path: 'src/a.ts', addedLines: 3, removedLines: 1 }]);
+  assert.deepEqual([page.nativeCalls, page.turns.length, readAttempt(KEY, home)], [0, 1, null]);
+  assert.equal(JSON.stringify(dry).includes('secret'), false);
+
+  const done = await client.repairCommentEntry({ apply: true });
+  assert.equal(done.applied, true);
+  assert.deepEqual(page.turns.at(-1).makeVersion, { id: 'id-2', versionNumber: 2, gitSha: version(2).gitSha });
+  const again = await client.repairCommentEntry({ apply: true });
+  assert.equal(again.applied, false);
+  assert.match(again.summary, /Nothing to do/);
+  assert.deepEqual([page.nativeCalls, page.creates.length, page.turns.length], [1, 0, 2]);
+});
+
+test('repair leaves out line counts that an unsaved edit would change', async t => {
+  const { client } = repairable(makePage({ edited: true }), t);
+  assert.deepEqual((await client.repairCommentEntry()).changedFiles, [{ path: 'src/a.ts' }]);
+});
+
+test('an attempt without a clear answer is never repeated by itself', async t => {
+  const page = makePage({ lostBefore: true });
+  const { client, home } = repairable(page, t);
+  client.timeoutMs = 1200;
+  await assert.rejects(client.repairCommentEntry({ apply: true }), { code: 'MAKE_COMMENTS_NOT_ADDED' });
+  assert.equal(readAttempt(KEY, home).state, 'unresolved');
+  page.lostBefore = false;
+  await assert.rejects(client.repairCommentEntry({ apply: true }), error => error.code === 'MAKE_COMMENTS_UNRESOLVED' && /--retry-unresolved/.test(error.message));
+  assert.equal((await client.repairCommentEntry()).earlierAttempt, 'unresolved');
+  assert.equal(page.nativeCalls, 1);
+  // The reload can show that the first attempt did arrive.
+  page.onReload = () => page.append(version(2));
+  const arrived = await client.repairCommentEntry({ apply: true, retryUnresolved: true });
+  assert.deepEqual([arrived.applied, page.nativeCalls, page.reloads], [false, 1, 1]);
+  // A crash right after the record counts as unresolved too; after a reload it is retried once.
+  page.onReload = undefined;
+  page.turns.pop();
+  writeAttempt({ ...readAttempt(KEY, home), state: 'attempted' }, home);
+  await assert.rejects(client.repairCommentEntry({ apply: true }), { code: 'MAKE_COMMENTS_UNRESOLVED' });
+  assert.equal((await client.repairCommentEntry({ apply: true, retryUnresolved: true })).applied, true);
+  assert.deepEqual([page.nativeCalls, page.reloads], [2, 2]);
+});
+
+test('repair refuses when the page cannot prove the state', async t => {
+  const cases = [
+    [{ versions: [version(1), version(2, { thread: 'thread-2' })] }, /another Make chat/],
+    [{ lists: [] }, /version list is not loaded/],
+    [{ pagination: { hasMore: true } }, /not fully loaded/],
+    [{ baseline: sha('7') }, /not the version this tab has as saved/],
+    [{ versions: [version(1), { ...version(2), createdAt: version(1).createdAt }] }, /share the newest creation time/],
+    [{ versions: [version(1), version(2, { gitSha: null })] }, /no git commit/],
+  ];
+  for (const [options, reason] of cases) {
+    const page = makePage(options);
+    const { client } = repairable(page, t);
+    client.timeoutMs = 600;
+    await assert.rejects(client.repairCommentEntry({ apply: true }), error => error.code === 'MAKE_COMMENTS_UNKNOWN' && reason.test(error.message), String(reason));
+    assert.equal(page.nativeCalls, 0);
+  }
+});
+
+test('a long chat is loaded page by page before the entry counts as missing', async t => {
+  const page = makePage();
+  let pages = 0;
+  page.pagination = { hasMore: true, isLoading: false, loadNextPage() { if (++pages === 2) { page.append(version(2)); page.pagination.hasMore = false; } } };
+  const { client } = clientOn(page, t);
+  assert.equal((await client.commentEntryStatus()).state, 'present');
+  assert.equal(pages, 2);
+});
+
+test('the entry is matched by its version fields, never by text', () => {
+  const target = { threadId: THREAD, versionId: 'id-2', versionNumber: 2, gitSha: sha('c') };
+  const read = { threadId: THREAD, newest: target, entries: [], complete: true };
+  assert.equal(judgeEntry(read, target).state, 'missing');
+  assert.equal(judgeEntry({ ...read, entries: [target] }, target).state, 'present');
+  assert.equal(judgeEntry({ ...read, entries: [{ ...target, gitSha: sha('d') }] }, target).state, 'unknown');
+  assert.equal(judgeEntry({ ...read, newest: { ...target, versionId: 'id-20' } }, target).state, 'unknown');
+  assert.equal(judgeEntry({ ...read, complete: false }, target).state, 'unknown');
+  assert.equal(judgeEntry(null, target).state, 'unknown');
+});
+
+test('a chat turn that lands between the check and the call stops the entry', async () => {
+  const page = makePage();
+  const target = { fileKey: KEY, threadId: THREAD, versionId: 'id-2', versionNumber: 2, gitSha: version(2).gitSha };
+  page.versions.push(version(3));
+  const reply = await onPage(page, () => commentEntryPageAction({ type: 'append', target, actorId: ME, changedFiles: [] }));
+  assert.deepEqual([reply.status, page.nativeCalls], ['refused', 0]);
+  assert.match(reply.reason, /moved on/);
+  const other = makePage();
+  assert.match((await onPage(other, () => commentEntryPageAction({ type: 'append', target, actorId: 'user-2', changedFiles: [] }))).reason, /Figma user/);
+});
+
+test('changed files come from the saved difference; unknown counts are left out', () => {
+  assert.deepEqual(entryFiles(['b.ts', 'a.ts', 'c.png', 'd.ts'], [{ path: '/a.ts', addedLines: 2, removedLines: 0 }, { path: 'b.ts', addedLines: 1 },
+    { path: 'c.png', isBinaryFile: true }, { path: 'unrelated.ts', addedLines: 9, removedLines: 9 }]),
+  [{ path: 'a.ts', addedLines: 2, removedLines: 0 }, { path: 'b.ts' }, { path: 'c.png', isBinaryFile: true }, { path: 'd.ts' }]);
+  assert.match(describeCommentEntry({ state: 'unknown' }, KEY), /make comments status --file ScratchKey$/);
+});
+
+// One new saver that calls createVersion by itself would bring the fault back.
+test('only the shared save step creates Make versions', () => {
+  const src = fileURLToPath(new URL('../src/', import.meta.url));
+  const files = readdirSync(src, { recursive: true }).map(String).filter(name => name.endsWith('.js'));
+  const calling = pattern => files.filter(name => pattern.test(readFileSync(join(src, name), 'utf8'))).sort();
+  assert.deepEqual(calling(/\.createVersion\(/), ['make-durable.js']);
+  assert.deepEqual(calling(/type: 'save'/), ['make-client.js']);
+  const client = readFileSync(join(src, 'make-client.js'), 'utf8');
+  for (const name of ['_saveVersion', '_saveCheckedVersion']) {
+    assert.equal(client.match(new RegExp(`this\\.${name}\\(`, 'g')).length, 1);
+    assert.match(client, new RegExp(`saveWithEntry\\(this, \\(\\) => this\\.${name}\\(`));
+  }
+});
+
+test('make comments: exit codes, the dry-run default and error codes', async () => {
+  const proto = MakeClient.prototype;
+  const original = Object.fromEntries(['connect', 'close', 'commentEntryStatus', 'repairCommentEntry'].map(name => [name, proto[name]]));
+  const kept = { log: console.log, error: console.error, exitCode: process.exitCode };
+  const calls = [];
+  let out = '', err = '';
+  const comments = program.commands.find(c => c.name() === 'make').commands.find(c => c.name() === 'comments');
+  const run = async (...args) => {
+    out = err = '';
+    process.exitCode = undefined;
+    for (const command of comments.commands) for (const key of ['apply', 'retryUnresolved']) command.setOptionValue(key, undefined);
+    await program.parseAsync(['node', 'figma-cli', 'make', 'comments', ...args, '--file', KEY], { from: 'node' });
+    return process.exitCode ?? 0;
+  };
+  proto.connect = async function () { this.fileKey = KEY; };
+  proto.close = () => {};
+  proto.repairCommentEntry = async options => { calls.push(options); return { applied: options.apply }; };
+  console.log = line => { out += line; };
+  console.error = line => { err += line; };
+  try {
+    for (const [state, code] of [['present', 0], ['missing', 2], ['unknown', 1]]) {
+      proto.commentEntryStatus = async () => ({ state, versionNumber: 2 });
+      assert.equal(await run('status'), code);
+      assert.equal(JSON.parse(out).commentEntry.state, state);
+    }
+    assert.equal(await run('repair'), 0);
+    assert.equal(await run('repair', '--apply'), 0);
+    assert.equal(await run('repair', '--retry-unresolved'), 1);
+    assert.match(err, /requires --apply/);
+    assert.deepEqual(calls, [{ apply: false, retryUnresolved: false }, { apply: true, retryUnresolved: false }]);
+    proto.repairCommentEntry = async () => { throw Object.assign(new Error('not confirmed'), { code: 'MAKE_COMMENTS_NOT_ADDED', commentEntry: { state: 'unknown' } }); };
+    assert.equal(await run('repair', '--apply'), 1);
+    assert.deepEqual(JSON.parse(err), { error: 'not confirmed', code: 'MAKE_COMMENTS_NOT_ADDED', commentEntry: { state: 'unknown' } });
+  } finally {
+    Object.assign(proto, original);
+    Object.assign(console, { log: kept.log, error: kept.error });
+    process.exitCode = kept.exitCode;
+  }
+});

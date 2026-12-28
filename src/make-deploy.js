@@ -12,6 +12,7 @@ import { isSizeChecked, sizeWarnings } from './make-size.js';
 import { notInventoried } from './make-unread.js';
 import { markerDisagreement, markerViews } from './make-marker-state.js';
 import { contentDiff, dependencyAheadNote, dependencyChanges, unsavedEdits, unsavedPaths } from './make-unsaved.js';
+import { describeCommentEntry } from './make-comment-entry.js';
 import { reloadReminder, staleSaveNotice, staleTabNotice, untaggedDeployNotice } from './make-deploy-notices.js';
 import { importOrder } from './make-deploy-order.js';
 import { nextDeploySequence } from './make-deploy-runner.js';
@@ -1329,7 +1330,7 @@ async function finish(client, ctx, receipt, mainFlat, home, warn = () => {}, pro
         ...overridePin(receipt), expectedDiff: plan.expectedDiff, allowedPaths: plan.files.map(file => file.path) } } : {}) });
   } catch (error) {
     if (error.version) {
-      if (!batch) receipt.makeAfter = { versionId: error.version.versionId, versionNumber: error.version.versionNumber, versionGitSha: error.version.gitSha, tree: null };
+      if (!batch) receipt.makeAfter = { versionId: error.version.versionId, versionNumber: error.version.versionNumber, versionGitSha: error.version.gitSha, tree: null, commentEntry: error.version.commentEntry };
       stop(receipt, error, 'saved-unverified', `Make created version ${error.version.versionNumber} but did not confirm it: ${error.message} ` +
         `Never retry the save; run ${recovery(receipt)}.`, 'DEPLOY_SAVE_UNCERTAIN');
     }
@@ -1341,7 +1342,7 @@ async function finish(client, ctx, receipt, mainFlat, home, warn = () => {}, pro
     finally { await staleSaveNotice(client, receipt, warn); }
   }
   if (batch) {
-    receipt.batchSaved = { versionId: version.versionId, versionNumber: version.versionNumber, versionGitSha: version.gitSha, tree: version.tree };
+    receipt.batchSaved = { versionId: version.versionId, versionNumber: version.versionNumber, versionGitSha: version.gitSha, tree: version.tree, commentEntry: version.commentEntry };
     receipt.phase = 'batch2';
     receipt.stage = 'writing';
     receipt.error = null;
@@ -1349,7 +1350,7 @@ async function finish(client, ctx, receipt, mainFlat, home, warn = () => {}, pro
     progress(`batch 1 saved as version ${version.versionNumber}; writing the entry files`);
     return;
   }
-  receipt.makeAfter = { versionId: version.versionId, versionNumber: version.versionNumber, versionGitSha: version.gitSha, tree: version.tree };
+  receipt.makeAfter = { versionId: version.versionId, versionNumber: version.versionNumber, versionGitSha: version.gitSha, tree: version.tree, commentEntry: version.commentEntry };
   reloadReminder(warn, version);
   if (receipt.mode === 'override-make') {
     receipt.stage = 'saved-unverified';
@@ -1478,10 +1479,29 @@ export async function deployApply(client, { dir, planPath, confirmOverride, over
       `Next: confirm it after a fresh reload with --verify ${receipt.receiptPath}.`);
 }
 
+// What the deploy's last line says about comments: the newest version it saved.
+const commentsLine = receipt => {
+  const saved = receipt.makeAfter ?? receipt.batchSaved;
+  return saved?.commentEntry ? ` ${describeCommentEntry(saved.commentEntry, receipt.fileKey)}` : '';
+};
+
+// Read only. Fills in the version ID and number an uncertain save never
+// returned, from Make's own version list, and records whether that version has
+// its chat entry. Verification never adds the entry; make comments repair does.
+async function readComments(client, saved) {
+  const entry = await client.commentEntryStatus();
+  if (entry.gitSha && entry.gitSha !== saved.versionGitSha) {
+    saved.commentEntry = { state: 'unknown', versionNumber: saved.versionNumber, gitSha: saved.versionGitSha, reason: `Make has a newer version ${entry.versionNumber}` };
+    return;
+  }
+  if (entry.gitSha) { saved.versionId ??= entry.versionId; saved.versionNumber ??= entry.versionNumber; }
+  saved.commentEntry = entry;
+}
+
 const result = (receipt, summary) => ({ deployId: receipt.deployId, fileKey: receipt.fileKey, repo: receipt.repo, who: receipt.who,
   mainCommit: receipt.mainCommit, tag: receipt.tag, makeBefore: receipt.makeBefore, makeAfter: receipt.makeAfter,
   counts: counts(receipt.files), excludedCount: receipt.excluded.length, outcome: receipt.outcome, stage: receipt.stage, verification: receipt.verification,
-  receiptPath: receipt.receiptPath, summary });
+  receiptPath: receipt.receiptPath, summary: `${summary}${commentsLine(receipt)}` });
 
 // Make's code editor holds text with LF line endings and can write that
 // buffer back over a CRLF file the deploy wrote. The path then holds main's
@@ -1822,11 +1842,12 @@ export async function deployVerify(client, { dir, receiptPath } = {}, deps = {})
           `Inspect Make's versions by hand. Receipt: ${receipt.receiptPath}.`, 'DEPLOY_VERIFY_FAILED', { receiptPath: receipt.receiptPath });
       }
       receipt.batchSaved = { versionId: null, versionNumber: latest, versionGitSha: state.savedVersion, tree: status.makeTree };
+      await readComments(client, receipt.batchSaved);
       receipt.phase = 'batch2';
       receipt.stage = 'writing';
       receipt.error = null;
       saveReceipt(receipt);
-      return result(receipt, `The first batch was saved as Make version ${latest ?? short(state.savedVersion)}. Run ${recovery(receipt)} to write the entry files.`);
+      return result(receipt, `The first batch was saved as Make version ${receipt.batchSaved.versionNumber ?? short(state.savedVersion)}. Run ${recovery(receipt)} to write the entry files.`);
     }
     const makeAfter = { versionId: null, versionNumber: latest, versionGitSha: state?.savedVersion ?? null, tree: null };
     const problems = driftProblems(status, { ...receipt, makeAfter }, mainFlat);
@@ -1854,6 +1875,7 @@ export async function deployVerify(client, { dir, receiptPath } = {}, deps = {})
     receipt.error = null;
     saveReceipt(receipt);
   }
+  await readComments(client, receipt.makeAfter);
   const problems = driftProblems(status, receipt, mainFlat);
   if (problems.length && receipt.outcome === 'ok') {
     fail(`Make no longer holds this deploy after a fresh reload: ${problems.join('; ')}. A later deploy or a Make edit changed it.`, 'DEPLOY_VERIFY_FAILED');
