@@ -1078,6 +1078,59 @@ test('page-side override save requires the pinned pointer and unchanged pending 
   } finally { globalThis.document = prior; }
 });
 
+test('override save uses page state read after protected content', async () => {
+  const prior = globalThis.document;
+  const path = '.figma-cli/project.json';
+  const action = { type: 'save', title: 'Override', expectedPaths: [],
+    overrideMake: { savedVersion: base, head }, protectedFiles: [{ path, expectedContent: 'reviewed' }] };
+  const run = async change => {
+    let releaseRead;
+    let readStarted;
+    let created = 0;
+    let scans = 0;
+    const holdRead = new Promise(resolve => { releaseRead = resolve; });
+    const started = new Promise(resolve => { readStarted = resolve; });
+    const changes = { isGitSourceOfTruth: true, hasBaseline: true, baselineMakeVersionGitSha: base,
+      changedFiles: [], isLoading: false, error: null };
+    const vfs = { writeFile() {}, deleteFile() {}, fetchEntry: async () => {
+      readStarted();
+      await holdRead;
+      return { asyncContents: Promise.resolve('reviewed') };
+    } };
+    const props = { codeFileChanges: changes, vfs,
+      state: { sandbox: { createVersion: async () => { created++; return { id: 'v', versionNumber: 2, gitSha: next }; } } },
+      chatController: { chatSdkState: { threadId: 'thread' } } };
+    globalThis.document = { querySelectorAll: () => {
+      scans++;
+      return [{ '__reactFiber$test': { memoizedProps: props } }];
+    } };
+    const saving = makeDurablePageAction(action);
+    await started;
+    change(props, changes);
+    releaseRead();
+    return { result: await saving, created, scans };
+  };
+  try {
+    for (const change of [
+      (_props, changes) => { changes.baselineMakeVersionGitSha = next; },
+      (_props, changes) => { changes.changedFiles = [{ path: 'src/other.ts' }]; },
+    ]) {
+      const { result, created, scans } = await run(change);
+      assert.match(result.refused, /version or pending file set changed/);
+      assert.equal(created, 0);
+      assert.equal(scans, 2);
+    }
+    const replaced = await run(props => { props.vfs = { writeFile() {}, deleteFile() {} }; });
+    assert.match(replaced.result.refused, /client VFS changed/);
+    assert.equal(replaced.created, 0);
+    assert.equal(replaced.scans, 2);
+    const unchanged = await run(() => {});
+    assert.equal(unchanged.result.gitSha, next);
+    assert.equal(unchanged.created, 1);
+    assert.equal(unchanged.scans, 2);
+  } finally { globalThis.document = prior; }
+});
+
 test('first-version pending set is the exact working-copy difference from the --since commit', () => {
   const working = flat({ 'src/App.tsx': '1'.repeat(40), 'package.json': '2'.repeat(40), 'src/probe.ts': '3'.repeat(40) });
   assert.deepEqual(requireFirstVersionPending(sinceFlat, working, ['src/probe.ts']), ['src/probe.ts']);
