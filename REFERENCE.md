@@ -256,12 +256,10 @@ It includes Make's line counts when available and uses the name of the person
 signed in to that Figma window.
 
 After Make restarts a file's sandbox, the previous version can be gone from it.
-Only then does the entry use another file list. A newly added entry reports
+Only then does the entry name no files. A newly added entry reports
 its source in `commentEntry.fileList` (`fileList` in a repair dry run):
-`versions` (the two saved versions, the normal case), `save` (the paths a checked
-save such as a deploy compared; may be incomplete, without line counts) or `none`
-(a repair or plain `save-version`: the entry names no files, and Make's chat may
-not show it). Any other read failure adds no entry.
+`versions` (the two saved versions, the normal case) or `none` (the entry names no
+files, and Make's chat may not show it). Any other read failure adds no entry.
 
 Saving results carry `commentEntry`; deploy receipts keep it under `makeAfter`
 (or `batchSaved` for the first batch). `make status --json` uses `comments` for
@@ -285,8 +283,10 @@ makes no version, and works in solo and team mode. `deploy --verify` and
   and never repeated by itself. After an unclear answer repair stops with
   `MAKE_COMMENTS_UNRESOLVED`; `--apply --retry-unresolved` reloads the Make tab
   first and adds the entry only if it is still missing. It refuses with
-  `MAKE_COMMENTS_UNSAVED` when that tab holds unsaved work, or when that could
-  not be read.
+  `MAKE_COMMENTS_UNSAVED` when it finds unsaved work, or when this version's
+  saved files cannot be read to compare with. The check cannot see an edit that
+  only the open tab holds and Make does not list as pending, so save your work
+  in Make before a retry.
 - **An unsupported Make build adds nothing.** Make's function has no public name;
   when not exactly one function has the expected wiring and arguments, the save
   stands and the state is `missing` with the reason.

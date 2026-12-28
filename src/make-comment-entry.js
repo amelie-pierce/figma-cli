@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { acquireDeployLock, readDeployLease, releaseDeployLock, startDeployHeartbeat } from './make-deploy-lock.js';
+import { classifyPending } from './make-checkpoint.js';
 import { unsavedPaths } from './make-unsaved.js';
 
 // Make offers new comments only while its newest version also has an entry in
@@ -203,15 +204,11 @@ export function judgeEntry(read, target) {
   return read.complete ? { state: 'missing' } : unknown('the Make chat is not fully loaded');
 }
 
-const LIST_NOTE = {
-  save: ". Its file list comes from the save itself and may be incomplete: the version before is no longer in Make's sandbox",
-  none: ". It names no files: the version before is no longer in Make's sandbox",
-};
-
 export function describeCommentEntry(entry, fileKey) {
   const which = entry?.versionNumber ? `version ${entry.versionNumber}` : 'the newest version';
   const why = entry?.reason ? `: ${entry.reason}` : '';
-  if (entry?.state === 'present') return `Comments: the Make chat has the entry for ${which}; commenting UI unverified (the entry was checked, not a click)${LIST_NOTE[entry.fileList] ?? ''}`;
+  if (entry?.state === 'present') return `Comments: the Make chat has the entry for ${which}; commenting UI unverified (the entry was checked, not a click)` +
+    (entry.fileList === 'none' ? ". It names no files: the version before is no longer in Make's sandbox" : '');
   if (entry?.state === 'missing') return `Comments: OFF for new comments. The Make chat has no entry for ${which}${why}. ` +
     `Code and version are fine. Add only the entry with: figma-cli make comments repair --file ${fileKey}`;
   return `Comments: unknown for ${which}${why}. Check with: figma-cli make comments status --file ${fileKey}`;
@@ -293,13 +290,11 @@ export function entryFiles(paths, counted, { trusted = () => true } = {}) {
   });
 }
 
-// The changed files of a version and where that list comes from:
-//   versions  the two saved trees
-//   save      the paths a checked save compared; may be incomplete, so no counts
-//   none      nothing reliable is left, and the entry names no files
-// After a sandbox restart Make can lack the version before, and only that exact
-// error leads to a fallback. The newest tree is read first, so it is proven.
-async function changedFiles(client, { base, commit, compared, trusted }) {
+// The changed files of a version, from the two saved trees (`versions`). After a
+// sandbox restart Make can lack the version before: on that exact error alone
+// the entry names no files (`none`). A save's own list is no substitute, because
+// it can have another base. The newest tree is read first, so it is proven.
+async function changedFiles(client, { base, commit, trusted }) {
   let paths;
   try {
     const [after, before = new Map()] = await client._flatTrees(base ? [commit, base] : [commit]);
@@ -307,7 +302,7 @@ async function changedFiles(client, { base, commit, compared, trusted }) {
       .filter(path => before.get(path)?.blob !== after.get(path)?.blob || before.get(path)?.mode !== after.get(path)?.mode);
   } catch (error) {
     if (!base || base === commit || error.message !== `Make sandbox git object ${base} is missing.`) throw error;
-    return { files: entryFiles(compared ?? []), fileList: compared ? 'save' : 'none' };
+    return { files: [], fileList: 'none' };
   }
   let counted = null;
   if (base) { try { counted = await onPage(client, { type: 'changes', baseGitSha: base }, Infinity); } catch { /* counts stay out */ } }
@@ -360,9 +355,9 @@ export function saveWithEntry(client, save) {
         gitSha: error.version.gitSha, reason: 'the save was not verified, so no entry was added' };
       throw error;
     }
-    const { threadId, compared, ...version } = saved;
+    const { threadId, ...version } = saved;
     const target = { fileKey: client.fileKey, threadId, versionId: version.versionId, versionNumber: version.versionNumber, gitSha: version.gitSha, title: version.title };
-    version.commentEntry = threadId ? await addEntry(client, target, { base: version.previousGitSha ?? version.since ?? null, commit: version.gitSha, compared }, { home, assertLease })
+    version.commentEntry = threadId ? await addEntry(client, target, { base: version.previousGitSha ?? version.since ?? null, commit: version.gitSha }, { home, assertLease })
       : { state: 'unknown', versionId: version.versionId, versionNumber: version.versionNumber, gitSha: version.gitSha, reason: 'the save did not report its chat' };
     if (version.commentEntry.state !== 'present' || version.commentEntry.fileList === 'none') client.warn(`Saved version ${version.versionNumber}. ${describeCommentEntry(version.commentEntry, client.fileKey)}`);
     return version;
@@ -403,10 +398,10 @@ export async function repairCommentEntry(client, { apply = false, retryUnresolve
         throw coded(`An earlier attempt to add the entry of version ${entry.versionNumber} (${attempt.at}) got no clear answer from Make, so it is not repeated by itself. ` +
           'If comments are still off later, run this again with --retry-unresolved: it reloads the Make tab first and adds the entry only if it is still missing.', 'MAKE_COMMENTS_UNRESOLVED');
       }
-      // A reload drops what only the tab holds, so it needs proof that nothing is unsaved.
+      // A reload drops unsaved work, so it needs a comparison with this version's
+      // own tree. It cannot see an edit that only the tab holds and Make does not list.
       const status = await client.projectStatus({ pendingContent: true });
-      const { pendingPaths, isLoading, error } = status.persistence ?? {};
-      const unsaved = Array.isArray(pendingPaths) && !isLoading && !error ? unsavedPaths(status) : null;
+      const unsaved = classifyPending(status).verified && status.persistence.savedVersion === entry.gitSha ? unsavedPaths(status) : null;
       if (!unsaved || unsaved.length) {
         throw coded(`Nothing was changed: this retry reloads the Make tab, and ${unsaved ? `it holds unsaved work (${unsaved.join(', ')})` : 'whether it holds unsaved work could not be read'}. ` +
           'Save or discard that work in Make first, then run this again.', 'MAKE_COMMENTS_UNSAVED');
