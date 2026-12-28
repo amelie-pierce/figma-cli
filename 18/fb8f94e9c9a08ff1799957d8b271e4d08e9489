@@ -1,0 +1,22 @@
+_vaults/figma-cli/wiki/make/persistence.md
+  s_f208f7d399b9df::t_0fabd40272c236 9
+REFERENCE.md
+  s_f208f7d399b9df::t_0fabd40272c236 259-260
+  s_f208f7d399b9df::t_018ea660042b8d 278-279
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "18fb8f94e9c9a08ff1799957d8b271e4d08e9489",
+  "prompts": {},
+  "sessions": {
+    "s_f208f7d399b9df": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bb8b-2054-72c3-a27d-a91ef698fd07",
+        "model": "gpt-6-sol"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    }
+  }
+}
