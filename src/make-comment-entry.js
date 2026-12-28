@@ -3,6 +3,9 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { acquireDeployLock, readDeployLease, releaseDeployLock, startDeployHeartbeat } from './make-deploy-lock.js';
+import { classifyPending } from './make-checkpoint.js';
+import { contentDiff } from './make-unsaved.js';
+import { notInventoried } from './make-unread.js';
 
 // Make offers new comments only while its newest version also has an entry in
 // the Make chat. Make's own save writes both; createVersion alone writes only
@@ -10,7 +13,7 @@ import { acquireDeployLock, readDeployLease, releaseDeployLock, startDeployHeart
 // adds the entry, always through Make's own manual-save function, and reports
 // it apart from the save: present, missing or unknown.
 
-export const COMMENT_CODES = Object.freeze(['MAKE_SAVE_LOCKED', 'MAKE_COMMENTS_UNKNOWN', 'MAKE_COMMENTS_UNRESOLVED', 'MAKE_COMMENTS_NOT_ADDED']);
+export const COMMENT_CODES = Object.freeze(['MAKE_SAVE_LOCKED', 'MAKE_COMMENTS_UNKNOWN', 'MAKE_COMMENTS_UNRESOLVED', 'MAKE_COMMENTS_UNSAVED', 'MAKE_COMMENTS_NOT_ADDED']);
 
 const READ_BACK_MS = 15000;
 const SHA = /^[a-f0-9]{40}$/;
@@ -205,7 +208,8 @@ export function judgeEntry(read, target) {
 export function describeCommentEntry(entry, fileKey) {
   const which = entry?.versionNumber ? `version ${entry.versionNumber}` : 'the newest version';
   const why = entry?.reason ? `: ${entry.reason}` : '';
-  if (entry?.state === 'present') return `Comments: on. The Make chat has the entry for ${which} (this checks the entry, not a click)`;
+  if (entry?.state === 'present') return `Comments: the Make chat has the entry for ${which}; commenting UI unverified (the entry was checked, not a click)` +
+    (entry.fileList === 'none' ? ". It names no files: the version before is no longer in Make's sandbox" : '');
   if (entry?.state === 'missing') return `Comments: OFF for new comments. The Make chat has no entry for ${which}${why}. ` +
     `Code and version are fine. Add only the entry with: figma-cli make comments repair --file ${fileKey}`;
   return `Comments: unknown for ${which}${why}. Check with: figma-cli make comments status --file ${fileKey}`;
@@ -287,28 +291,32 @@ export function entryFiles(paths, counted, { trusted = () => true } = {}) {
   });
 }
 
-// `compared` is what a checked save itself compared; it leaves out Make's own
-// files, so it serves only when the earlier tree is no longer in the sandbox.
-async function changedFiles(client, { base, commit, compared, trusted }) {
+// The changed files of a version, from the two saved trees. After a
+// sandbox restart Make can lack the version before: on that exact error alone
+// the entry names no files (`none`). A save's own list is no substitute, because
+// it can have another base. The newest tree is read first, so it is proven.
+async function changedFiles(client, { base, commit, trusted }) {
   let paths;
   try {
-    const [before, after] = base ? await client._flatTrees([base, commit]) : [new Map(), ...await client._flatTrees([commit])];
+    const [after, before = new Map()] = await client._flatTrees(base ? [commit, base] : [commit]);
     paths = [...new Set([...before.keys(), ...after.keys()])]
       .filter(path => before.get(path)?.blob !== after.get(path)?.blob || before.get(path)?.mode !== after.get(path)?.mode);
   } catch (error) {
-    if (!compared) throw error;
-    paths = compared;
+    if (!base || base === commit || error.message !== `Make sandbox git object ${base} is missing.`) throw error;
+    return { files: [], fileList: 'none' };
   }
   let counted = null;
   if (base) { try { counted = await onPage(client, { type: 'changes', baseGitSha: base }, Infinity); } catch { /* counts stay out */ } }
-  return entryFiles(paths, counted, { trusted });
+  return { files: entryFiles(paths, counted, { trusted }) };
 }
 
 // Add the entry of one exact version and read it back. Never throws: the save
 // it belongs to is already good.
 async function addEntry(client, target, change, { home, assertLease }) {
   const about = { versionId: target.versionId, versionNumber: target.versionNumber, gitSha: target.gitSha };
-  const done = ({ state, reason, kind, authorId }) => ({ state, ...about, ...(reason ? { reason } : {}), ...(kind ? { kind } : {}), ...(authorId ? { authorId } : {}) });
+  let fileList;
+  const done = ({ state, reason, kind, authorId }) => ({ state, ...about, ...(reason ? { reason } : {}), ...(kind ? { kind } : {}), ...(authorId ? { authorId } : {}),
+    ...(state === 'present' && fileList ? { fileList } : {}) });
   try {
     const before = await settle(client, target, now => now.state !== 'unknown');
     if (before.state !== 'missing') return done(before);
@@ -316,7 +324,7 @@ async function addEntry(client, target, change, { home, assertLease }) {
     if (!before.read.actor) return missing('the signed-in Figma user could not be read');
     if (before.read.busy) return missing('a Make AI turn is running');
     let files;
-    try { files = await changedFiles(client, change); }
+    try { ({ files, fileList } = await changedFiles(client, change)); }
     catch (error) { return missing(`the changed files of this version could not be read: ${error.message}`); }
     const attempt = { schema: 'figma-cli/comment-entry@1', fileKey: target.fileKey, threadId: target.threadId, ...about,
       actorId: before.read.actor.id, at: new Date().toISOString() };
@@ -348,11 +356,11 @@ export function saveWithEntry(client, save) {
         gitSha: error.version.gitSha, reason: 'the save was not verified, so no entry was added' };
       throw error;
     }
-    const { threadId, compared, ...version } = saved;
+    const { threadId, ...version } = saved;
     const target = { fileKey: client.fileKey, threadId, versionId: version.versionId, versionNumber: version.versionNumber, gitSha: version.gitSha, title: version.title };
-    version.commentEntry = threadId ? await addEntry(client, target, { base: version.previousGitSha ?? version.since ?? null, commit: version.gitSha, compared }, { home, assertLease })
+    version.commentEntry = threadId ? await addEntry(client, target, { base: version.previousGitSha ?? null, commit: version.gitSha }, { home, assertLease })
       : { state: 'unknown', versionId: version.versionId, versionNumber: version.versionNumber, gitSha: version.gitSha, reason: 'the save did not report its chat' };
-    if (version.commentEntry.state !== 'present') client.warn(`Saved version ${version.versionNumber}. ${describeCommentEntry(version.commentEntry, client.fileKey)}`);
+    if (version.commentEntry.state !== 'present' || version.commentEntry.fileList === 'none') client.warn(`Saved version ${version.versionNumber}. ${describeCommentEntry(version.commentEntry, client.fileKey)}`);
     return version;
   });
 }
@@ -391,6 +399,16 @@ export async function repairCommentEntry(client, { apply = false, retryUnresolve
         throw coded(`An earlier attempt to add the entry of version ${entry.versionNumber} (${attempt.at}) got no clear answer from Make, so it is not repeated by itself. ` +
           'If comments are still off later, run this again with --retry-unresolved: it reloads the Make tab first and adds the entry only if it is still missing.', 'MAKE_COMMENTS_UNRESOLVED');
       }
+      // A reload drops unsaved work, so it needs a comparison with this version's
+      // own tree. It cannot see an edit that only the tab holds and Make does not list.
+      const status = await client.projectStatus({ pendingContent: true });
+      const pending = classifyPending(status);
+      const unsaved = pending.verified && status.persistence.savedVersion === entry.gitSha
+        ? [...new Set([...contentDiff(status.workingFlat, status.makeFlat, notInventoried(status.workingFlat)), ...pending.pendingPaths])].sort() : null;
+      if (!unsaved || unsaved.length) {
+        throw coded(`Nothing was changed: this retry reloads the Make tab, and ${unsaved ? `it holds unsaved work (${unsaved.join(', ')})` : 'whether it holds unsaved work could not be read'}. ` +
+          'Save or discard that work in Make first, then run this again.', 'MAKE_COMMENTS_UNSAVED');
+      }
       await client.reloadPage();
       await settle(client, entry.context.target, now => now.state !== 'unknown');
       entry = await commentEntryStatus(client);
@@ -416,9 +434,9 @@ export async function repairCommentEntry(client, { apply = false, retryUnresolve
     const planned = await plan();
     const result = { ...report(planned), applied: false };
     if (planned.entry.state === 'present') return { ...result, summary: describeCommentEntry(planned.entry, fileKey) };
-    const change = await changedFiles(client, await files(planned));
-    return { ...result, changedFiles: change, summary: `Dry run, nothing was written. --apply adds one chat entry for version ${planned.entry.versionNumber} ` +
-      `(${change.length} changed file(s)) under the name of the person signed in to this Figma window, ${result.signedInAs ?? 'unknown'}, who may not be the one who saved it. It changes no code and makes no version.` };
+    const { files: change, fileList } = await changedFiles(client, await files(planned));
+    return { ...result, changedFiles: change, ...(fileList ? { fileList } : {}), summary: `Dry run, nothing was written. --apply adds one chat entry for version ${planned.entry.versionNumber} ` +
+      `(${fileList === 'none' ? "it names no files: the version before is no longer in Make's sandbox" : `${change.length} changed file(s)`}) under the name of the person signed in to this Figma window, ${result.signedInAs ?? 'unknown'}, who may not be the one who saved it. It changes no code and makes no version.` };
   }
   const deploy = readDeployLease(fileKey, { home });
   if (deploy.token && deploy.leaseUntil > Date.now()) throw coded('A make deploy is running for this file. Run the repair after it has finished.', 'MAKE_SAVE_LOCKED');
