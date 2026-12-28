@@ -1130,6 +1130,15 @@ test('override save uses page state read after protected content', async () => {
     assert.match(replaced.result.refused, /client VFS changed/);
     assert.equal(replaced.created, 0);
     assert.equal(replaced.scans, 2);
+    for (const change of [
+      props => { props.state.sandbox = null; },
+      props => { props.chatController.chatSdkState.threadId = null; },
+    ]) {
+      const { result, created, scans } = await run(change);
+      assert.match(result.refused, /version function or thread is absent or ambiguous/);
+      assert.equal(created, 0);
+      assert.equal(scans, 2);
+    }
     const unchanged = await run(() => {});
     assert.equal(unchanged.result.gitSha, next);
     assert.equal(unchanged.created, 1);
@@ -1701,7 +1710,7 @@ test('override save binds sandbox head and exact working-copy diff before create
 test('override save refuses protected content that changed after review before createVersion', async () => {
   const entry = digit => ({ mode: '100644', blob: digit.repeat(40) });
   const edited = new Map([...sinceFlat, ['src/App.tsx', entry('5')]]);
-  const run = async (path, reviewed, held, clientHeld = held, { lateHeld, binary = false, pageGone = false, createFails = false } = {}) => {
+  const run = async (path, reviewed, held, clientHeld = held, { lateHeld, binary = false, pageGone = false, clientGone = false, threadGone = false, createFails = false } = {}) => {
     const headFlat = new Map([...sinceFlat, [path, entry('6')]]);
     const pin = { savedVersion: base, head, expectedDiff: [path, 'src/App.tsx'], allowedPaths: ['src/App.tsx'] };
     const workingFlat = held === null ? edited : new Map([...edited, [path, { mode: '100644', blob: gitBlobSha(Buffer.from(held)) }]]);
@@ -1725,6 +1734,8 @@ test('override save refuses protected content that changed after review before c
       calls.push(['action', action]);
       const vfs = { writeFile() {}, deleteFile() {}, fetchEntry: async () => {
         if (pageGone) globalThis.document = { querySelectorAll: () => [] };
+        if (clientGone) props.state.sandbox = null;
+        if (threadGone) props.chatController.chatSdkState.threadId = null;
         if (lateHeld instanceof Error) throw lateHeld;
         return lateHeld === null ? null : { asyncContents: Promise.resolve(lateHeld) };
       } };
@@ -1783,6 +1794,12 @@ test('override save refuses protected content that changed after review before c
     assert.match(vanished.result.message, /page state is unavailable before createVersion/);
     assert.equal(vanished.result.createVersionCalled, undefined);
     assert.equal(vanished.created, 0);
+    for (const gone of [{ clientGone: true }, { threadGone: true }]) {
+      const missing = await run(path, 'config2', 'config2', 'config2', { lateHeld: 'config2', ...gone });
+      assert.match(missing.result.message, /version function or thread is absent or ambiguous/);
+      assert.equal(missing.result.createVersionCalled, undefined);
+      assert.equal(missing.created, 0);
+    }
   }
   const failedVersion = await run('.figma-cli/project.json', 'config2', 'config2', 'config2',
     { lateHeld: 'config2', createFails: true });

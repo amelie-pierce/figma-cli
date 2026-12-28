@@ -105,7 +105,10 @@ export async function makeDurablePageAction(action) {
     if (unique.length !== 1 || !current?.git || current.loading || (current.error && !action.overrideMake) || !expected) {
       return { refused: 'Make version or pending file set changed before createVersion.' };
     }
-    if (sandboxSet.size !== 1 || threads.size !== 1) throw new Error('Make version function or thread is absent or ambiguous.');
+    if (sandboxSet.size !== 1 || threads.size !== 1) {
+      if (protectedSave) return { refused: 'Make version function or thread is absent or ambiguous.' };
+      throw new Error('Make version function or thread is absent or ambiguous.');
+    }
     const [threadId] = threads;
     const version = await [...sandboxSet][0].createVersion({ threadId, title: action.title });
     return { threadId, id: version?.id, versionNumber: version?.versionNumber, gitSha: version?.gitSha };
