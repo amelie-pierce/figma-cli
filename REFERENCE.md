@@ -256,10 +256,9 @@ It includes Make's line counts when available and uses the name of the person
 signed in to that Figma window.
 
 After Make restarts a file's sandbox, the previous version can be gone from it.
-Only then does the entry name no files. A newly added entry reports
-its source in `commentEntry.fileList` (`fileList` in a repair dry run):
-`versions` (the two saved versions, the normal case) or `none` (the entry names no
-files, and Make's chat may not show it). Any other read failure adds no entry.
+Only then does the entry name no files and report `fileList: none` in
+`commentEntry` (or a repair dry run); Make's chat may not show it. The field is
+absent when the file list was read normally. Any other read failure adds no entry.
 
 Saving results carry `commentEntry`; deploy receipts keep it under `makeAfter`
 (or `batchSaved` for the first batch). `make status --json` uses `comments` for

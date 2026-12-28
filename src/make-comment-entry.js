@@ -4,7 +4,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { acquireDeployLock, readDeployLease, releaseDeployLock, startDeployHeartbeat } from './make-deploy-lock.js';
 import { classifyPending } from './make-checkpoint.js';
-import { unsavedPaths } from './make-unsaved.js';
+import { contentDiff } from './make-unsaved.js';
+import { notInventoried } from './make-unread.js';
 
 // Make offers new comments only while its newest version also has an entry in
 // the Make chat. Make's own save writes both; createVersion alone writes only
@@ -290,7 +291,7 @@ export function entryFiles(paths, counted, { trusted = () => true } = {}) {
   });
 }
 
-// The changed files of a version, from the two saved trees (`versions`). After a
+// The changed files of a version, from the two saved trees. After a
 // sandbox restart Make can lack the version before: on that exact error alone
 // the entry names no files (`none`). A save's own list is no substitute, because
 // it can have another base. The newest tree is read first, so it is proven.
@@ -306,7 +307,7 @@ async function changedFiles(client, { base, commit, trusted }) {
   }
   let counted = null;
   if (base) { try { counted = await onPage(client, { type: 'changes', baseGitSha: base }, Infinity); } catch { /* counts stay out */ } }
-  return { files: entryFiles(paths, counted, { trusted }), fileList: 'versions' };
+  return { files: entryFiles(paths, counted, { trusted }) };
 }
 
 // Add the entry of one exact version and read it back. Never throws: the save
@@ -401,7 +402,9 @@ export async function repairCommentEntry(client, { apply = false, retryUnresolve
       // A reload drops unsaved work, so it needs a comparison with this version's
       // own tree. It cannot see an edit that only the tab holds and Make does not list.
       const status = await client.projectStatus({ pendingContent: true });
-      const unsaved = classifyPending(status).verified && status.persistence.savedVersion === entry.gitSha ? unsavedPaths(status) : null;
+      const pending = classifyPending(status);
+      const unsaved = pending.verified && status.persistence.savedVersion === entry.gitSha
+        ? [...new Set([...contentDiff(status.workingFlat, status.makeFlat, notInventoried(status.workingFlat)), ...pending.pendingPaths])].sort() : null;
       if (!unsaved || unsaved.length) {
         throw coded(`Nothing was changed: this retry reloads the Make tab, and ${unsaved ? `it holds unsaved work (${unsaved.join(', ')})` : 'whether it holds unsaved work could not be read'}. ` +
           'Save or discard that work in Make first, then run this again.', 'MAKE_COMMENTS_UNSAVED');
@@ -432,7 +435,7 @@ export async function repairCommentEntry(client, { apply = false, retryUnresolve
     const result = { ...report(planned), applied: false };
     if (planned.entry.state === 'present') return { ...result, summary: describeCommentEntry(planned.entry, fileKey) };
     const { files: change, fileList } = await changedFiles(client, await files(planned));
-    return { ...result, changedFiles: change, fileList, summary: `Dry run, nothing was written. --apply adds one chat entry for version ${planned.entry.versionNumber} ` +
+    return { ...result, changedFiles: change, ...(fileList ? { fileList } : {}), summary: `Dry run, nothing was written. --apply adds one chat entry for version ${planned.entry.versionNumber} ` +
       `(${fileList === 'none' ? "it names no files: the version before is no longer in Make's sandbox" : `${change.length} changed file(s)`}) under the name of the person signed in to this Figma window, ${result.signedInAs ?? 'unknown'}, who may not be the one who saved it. It changes no code and makes no version.` };
   }
   const deploy = readDeployLease(fileKey, { home });

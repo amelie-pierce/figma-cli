@@ -125,6 +125,7 @@ test('a saved version also gets its chat entry, so Make keeps new comments on', 
   assert.deepEqual(entry.changedFiles, [{ path: 'src/a.ts', addedLines: 3, removedLines: 1 }]);
   assert.equal(page.changesFrom, version(2).gitSha, 'line counts compare with the version before the save');
   assert.equal(saved.commentEntry.state, 'present');
+  assert.equal(Object.hasOwn(saved.commentEntry, 'fileList'), false);
   assert.deepEqual(warnings, []);
 });
 
@@ -144,6 +145,7 @@ test('a checked save (deploy, mode switch, first version) gets its entry too, wi
   };
   const saved = await client.saveCheckedVersion('deploy', ['src/a.ts'], { listed: true });
   assert.equal(saved.commentEntry.state, 'present');
+  assert.equal(Object.hasOwn(saved.commentEntry, 'fileList'), false);
   assert.equal(saved.compared, undefined);
   assert.equal(saved.threadId, undefined);
   assert.deepEqual(page.turns.at(-1).changedFiles, [{ path: 'pnpm-lock.yaml' }, { path: 'src/a.ts', addedLines: 3, removedLines: 1 }],
@@ -199,6 +201,7 @@ test('a first save with edited existing files gets its entry only when the saved
     assert.equal(page.nativeCalls, verified ? 1 : 0);
     if (verified) {
       assert.equal(outcome.commentEntry.state, 'present');
+      assert.equal(Object.hasOwn(outcome.commentEntry, 'fileList'), false);
       assert.deepEqual([page.turns.length, page.turns[0].makeVersion.id, page.turns[0].changedFiles[0].path], [1, outcome.versionId, 'src/App.tsx']);
     } else {
       assert.match(outcome.message, /was created but its baseline or tree was not verified/);
@@ -298,6 +301,7 @@ test('repair shows who will be named, then adds one entry for the newest version
   const { client, home } = repairable(page, t);
   const dry = await client.repairCommentEntry();
   assert.equal(dry.applied, false);
+  assert.equal(Object.hasOwn(dry, 'fileList'), false);
   assert.equal(dry.signedInAs, 'Test Person');
   assert.match(dry.summary, /Dry run.*version 2 \(1 changed file\(s\)\).*Test Person, who may not be the one who saved it/);
   assert.deepEqual(dry.changedFiles, [{ path: 'src/a.ts', addedLines: 3, removedLines: 1 }]);
@@ -306,6 +310,7 @@ test('repair shows who will be named, then adds one entry for the newest version
 
   const done = await client.repairCommentEntry({ apply: true });
   assert.equal(done.applied, true);
+  assert.equal(Object.hasOwn(done.commentEntry, 'fileList'), false);
   assert.deepEqual(page.turns.at(-1).makeVersion, { id: 'id-2', versionNumber: 2, gitSha: version(2).gitSha });
   const again = await client.repairCommentEntry({ apply: true });
   assert.equal(again.applied, false);
@@ -460,6 +465,22 @@ test('a retry never reloads a tab that may hold unsaved work', async t => {
   const { client } = repairable(page, t);
   assert.equal((await client.repairCommentEntry({ apply: true })).applied, true);
   assert.equal(page.reloads, undefined);
+});
+
+test('retry keeps unsaved Make config even when Make lists nothing pending', async t => {
+  const page = makePage();
+  const { client, home } = repairable(page, t);
+  const status = client.projectStatus;
+  client.projectStatus = async options => {
+    const current = await status(options);
+    return { ...current,
+      makeFlat: new Map([...current.makeFlat, ['.figma/make/site.json', { blob: sha('1'), mode: '100644' }]]),
+      workingFlat: new Map([...current.workingFlat, ['.figma/make/site.json', { blob: sha('2'), mode: '100644' }]]) };
+  };
+  writeAttempt({ fileKey: KEY, versionId: 'id-2', at: new Date().toISOString(), state: 'unresolved' }, home);
+  await assert.rejects(client.repairCommentEntry({ apply: true, retryUnresolved: true }),
+    error => error.code === 'MAKE_COMMENTS_UNSAVED' && error.message.includes('.figma/make/site.json'));
+  assert.deepEqual([page.reloads, page.nativeCalls, readAttempt(KEY, home).state], [undefined, 0, 'unresolved']);
 });
 
 test('an entry that is there is not called proof that commenting works', () => {
