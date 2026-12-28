@@ -47,12 +47,12 @@ Make keeps three copies of the marker: the open tab's own store (client VFS), th
 
 `readGithub` uses the caller's `gh` login with GET requests only (`src/make-project.js:189`):
 - `main`'s commit and tree, and the latest `make-deploy/<n>` tag. The base is the tagged commit's tree; a tag receipt naming a different `mainTree` is reported as `receiptMismatch` (deploy refuses it).
-- Commits since the base (all history without one, up to 100). Each is checked against `commits/<sha>/pulls` for a merged PR into the trunk.
+- Commits since the base (all history without one, up to 100). Each is checked against `commits/<sha>/pulls` for a merged PR into the trunk. Unreviewed entries retain a `fromMake` boolean, true when GitHub's login is `figma[bot]` and false otherwise; this field is display only and does not affect the mirror verdict.
 - The caller's permission from `repos/<repo>` (`admin` may deploy).
 
 `buildStatus` (`src/make-project.js:250`) derives:
 - the relation from the saved tree;
-- `mirror` from content (`buildStatus`, `src/make-project.js:350`): `differingPaths` compares the working and saved flats separately with `main`, including repo-only paths. The only path omitted is a team marker absent from both `main` and the last deploy. See the [status contract](../../../../REFERENCE.md#make-project-status-and-soloteam-mode) for the verdicts;
+- `mirror` from content (`buildStatus`, `src/make-project.js:350`): `differingPaths` compares the working and saved flats separately with `main`, including repo-only paths. The only path omitted is a team marker absent from both `main` and the last deploy. A working copy equal to `main` is `safe` even when commit review is truncated because Push changes nothing; otherwise, a truncated list with no lost path is `unknown`. See the [status contract](../../../../REFERENCE.md#make-project-status-and-soloteam-mode) for the verdicts;
 - LFS paths (root `.gitattributes`), compared outside the tree join, since Make stores the pointer and Push the raw bytes (T7).
 - a team marker in Make that `main` lacks is left out of the relation and `differingPaths` (`markerOutsideMain`), as [deploy.md](deploy.md) does; the mirror check counts it only when the last deploy's `main` had it (Updated 2026-12-28).
 

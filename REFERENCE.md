@@ -433,12 +433,16 @@ GitHub. It reports:
     when there is no tag, plus the differing paths;
   - `unreviewed`: commits on `main` since the base (all history without one, up
     to 100) that did not come from a merged PR into `main`, with the login
-    GitHub shows for each (display only);
+    GitHub shows for each and a `fromMake` boolean that is true when that login
+    is `figma[bot]`.
+    `fromMake` is display only and does not affect the mirror verdict;
   - `permission` (`admin` … `none`); only `admin` may deploy;
   - `mirror`: whether Make's Push, which sends the working copy, would overwrite
     content on `main` that Make's saved version does not hold (`safe`, `unsafe`
     or `unknown`). A path that would be lost is `unsafe` even when the commit
-    list is truncated; with nothing lost, a truncated list is `unknown`. A
+    list is truncated. A working copy equal to `main` is `safe` even with a
+    truncated list because Push changes nothing; otherwise, with nothing lost,
+    a truncated list is `unknown`. A
     commit's author and whether `main` has moved do not decide the verdict.
     Repo-only files such as `_vaults/` count, because a Push deletes them; a
     team marker only Make ever had does not. An unreadable saved

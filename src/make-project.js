@@ -9,6 +9,7 @@ import { classifyPending } from './make-checkpoint.js';
 // gate and the read-only `make status` comparison with a GitHub repo.
 
 export const PROJECT_MARKER = '.figma-cli/project.json';
+export const MAKE_BOT = 'figma[bot]';
 // Always excluded from the project inventory, besides `.git` itself and the
 // sandbox's .git/info/exclude: Make's registry config (secret-bearing, never
 // read) and Figma's design context. Tracked paths never override these.
@@ -275,7 +276,8 @@ export async function readGithub(repo, { gh = ghRunner(), trunk = 'main', maxCom
   for (const commit of commits) {
     const pulls = await gh([`repos/${repo}/commits/${commit.sha}/pulls`]);
     const pr = (Array.isArray(pulls) ? pulls : []).find(pull => pull.merged_at && pull.base?.ref === trunk);
-    checked.push({ sha: commit.sha, author: commit.author?.login || null, reviewed: !!pr, ...(pr ? { pr: pr.html_url } : {}) });
+    checked.push({ sha: commit.sha, author: commit.author?.login || null, fromMake: commit.author?.login === MAKE_BOT,
+      reviewed: !!pr, ...(pr ? { pr: pr.html_url } : {}) });
   }
   return { repo, trunk, defaultBranch: info?.default_branch || null, login, permission, mayDeploy: permission === 'admin',
     main: { commit: head.sha, tree: head.commit.tree.sha, flat: mainFlat }, base, commits: checked, truncated, rewritten };
@@ -385,7 +387,7 @@ export function buildStatus({ fileKey, make, marker, repo, linked, github, githu
       ...(lfs.size ? { comparedWithoutLfs: { make: makeCompared, main: mainCompared, base: baseCompared } } : {}),
       ...(markerOutsideMain ? { markerOutsideMain: true } : {}),
       commitsChecked: github.commits.length, truncated: github.truncated,
-      unreviewed: unreviewed.map(({ sha, author }) => ({ sha, author })),
+      unreviewed: unreviewed.map(({ sha, author, fromMake }) => ({ sha, author, fromMake })),
       mirror,
     };
   }
