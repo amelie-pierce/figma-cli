@@ -133,7 +133,8 @@ and its port); `CLI_SRC` is the `src` folder next to the `src/index.js` it runs.
 
 Before releasing 7.1.5 or later, the kit's `VENDOR.json` needs
 `"compat": { "react": "18.3.0" }`: the lowest React on an older major the
-library runs on. The release's react range must stay `^19.x.y`. The helper
+library runs on. This floor must be React 18 and no higher than 18.3.0.
+The release's react range must stay `^19.x.y`. The helper
 keeps the key; never drop it or put it in the release manifest. Adding it or
 changing it is a kit change the person approves first, backed by a run of the
 library on that version. Releases through 7.1.4 need no compatibility key.

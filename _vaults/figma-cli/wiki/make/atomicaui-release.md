@@ -41,8 +41,9 @@ travels in the vendored `VENDOR.json`, whose unknown keys are ignored
 (`vendorManifest`, `src/make-drift.js:22`). `compat` is the first such key
 (Added 2026-12-28): `{ "react": "18.3.0" }` is the lowest version, on an older
 major, that the release also runs on. Before releasing 7.1.5 or later, the kit's
-`VENDOR.json` must carry this `compat.react` key and the release's react range
-must be `^19.x.y`; releases through 7.1.4 keep their existing rules.
+`VENDOR.json` must carry `compat.react` with a React 18 floor no higher than
+18.3.0, and the release's react range must be `^19.x.y`; releases through
+7.1.4 keep their existing rules.
 `releaseCompat` accepts only React and checks it at release and at install;
 `mergeDependencies` then keeps an app pin on that major whose floor is at least
 it, copies a peer-only pin into `dependencies`, and refuses a pin below the

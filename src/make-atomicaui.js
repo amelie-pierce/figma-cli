@@ -266,8 +266,8 @@ export function buildRelease({ inventory, contents, kitPackage, version: release
   const vendor = vendorManifest(vendorBytes, ATOMICAUI_ROOT);
   const compat = releaseCompat(vendorBytes);
   const requireReact = compareVersions(releaseVersion, '7.1.5') >= 0;
-  if (requireReact && !compat.react) {
-    throw new Error('AtomicAUI 7.1.5+ needs VENDOR.json compat.react (for example 18.3.0).');
+  if (requireReact && (!compat.react?.startsWith('18.') || compareVersions(compat.react, '18.3.0') > 0)) {
+    throw new Error('AtomicAUI 7.1.5+ needs VENDOR.json compat.react set to a React 18 version no higher than 18.3.0.');
   }
   if (inventory.size !== vendor.files.size + 1) throw new Error('Kit vendor tree has extra or missing files.');
   const files = new Map([['VENDOR.json', vendorBytes]]);

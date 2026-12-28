@@ -425,10 +425,15 @@ test('7.1.5 and later releases require a React floor and a ^19 release range', (
   };
   assert.equal(build('7.1.4').manifest.dependencies.react, undefined);
   assert.throws(() => build('7.1.5'), /VENDOR\.json compat\.react/);
+  for (const lowest of ['18.2.0', '18.3.0']) {
+    assert.equal(build('7.1.5', { react: lowest }).manifest.dependencies.react, '^19.1.0');
+  }
+  for (const lowest of ['17.9.0', '18.3.1', '18.4.0', '19.0.0']) {
+    assert.throws(() => build('7.1.5', { react: lowest }), /React 18 version no higher than 18\.3\.0/);
+  }
   assert.throws(() => build('7.1.5', { react: '18.3.0' }, null), /\^19\.x\.y range/);
   assert.throws(() => build('7.1.5', { react: '18.3.0' }, '^18.3.0'), /react \^19\.x\.y range/);
   assert.throws(() => build('7.1.5', { react: '18.3.0' }, '~19.1.0'), /react \^19\.x\.y range/);
-  assert.equal(build('7.1.5', { react: '18.3.0' }).manifest.dependencies.react, '^19.1.0');
   assert.equal(build('8.0.0', { react: '18.3.0' }).manifest.dependencies.react, '^19.1.0');
 });
 
