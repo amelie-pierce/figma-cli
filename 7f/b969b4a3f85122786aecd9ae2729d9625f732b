@@ -1,0 +1,25 @@
+tests/make-durable.test.js
+  s_3c08931e5c5ae0::t_623c6a276057b7 1078,1080-1083,1727,1782-1785
+  s_3c08931e5c5ae0::t_de69c74c1238cc 1079
+  s_3c08931e5c5ae0::t_3cca4c4be7ed8f 1704,1733-1737,1787-1790
+_vaults/figma-cli/wiki/make/deploy.md
+  s_3c08931e5c5ae0::t_dd7ad0a7ca766b 105
+src/make-durable.js
+  s_3c08931e5c5ae0::t_dd7ad0a7ca766b 49-55,86-87
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7fb969b4a3f85122786aecd9ae2729d9625f732b",
+  "prompts": {},
+  "sessions": {
+    "s_3c08931e5c5ae0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bb88-95e1-75c1-a092-0d85100f5a5d",
+        "model": "gpt-6-sol"
+      },
+      "human_author": "Pike Nguyen <pikenguyen227@gmail.com>"
+    }
+  }
+}
